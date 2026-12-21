@@ -61,11 +61,16 @@ export async function request<T>(path: string, opts: RequestOptions = {}, retrie
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   if (!opts.public && tokenStorage.access) headers.Authorization = `Bearer ${tokenStorage.access}`
 
-  const res = await fetch(BASE_URL + path, {
+  const init: RequestInit = {
     method: opts.method ?? 'GET',
     headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  })
+  }
+  // `npm run dev:mock`: answer from src/mock (dropped from normal builds)
+  const res =
+    import.meta.env.VITE_MOCK === 'true'
+      ? await (await import('@/mock')).mockFetch(path, init)
+      : await fetch(BASE_URL + path, init)
 
   if (res.status === 401 && !opts.public) {
     if (!retried && (await refreshToken())) return request<T>(path, opts, true)
