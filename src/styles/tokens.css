@@ -1,0 +1,141 @@
+/*
+ * Design tokens from the Device Management design (Device Management-project/*.dc.html).
+ * Components and app.css use these variables instead of literal values.
+ * Vuetify's theme (plugins/vuetify.ts) needs plain hex values, so it repeats the colors below:
+ * change both together.
+ */
+:root {
+  /* Fonts */
+  --gw-font-sans: 'IBM Plex Sans Thai', system-ui, sans-serif;
+  --gw-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --gw-font-size: 15px;
+  --gw-font-size-sm: 14px;
+  --gw-font-size-xs: 13px;
+  --gw-font-size-2xs: 12px;
+  --gw-line-height: 1.5;
+
+  /* Colors */
+  --gw-bg: #F4F5F7;
+  --gw-surface: #FFFFFF;
+  --gw-surface-soft: #F1F3F6;
+  --gw-surface-muted: #F8F9FB;
+  --gw-border: #E3E6EA;
+  --gw-border-row: #EEF0F3;
+  --gw-input-border: #CBD1D9;
+  --gw-text: #1B1F24;
+  --gw-text-2: #4A5260;
+  --gw-text-3: #5B6472;
+  --gw-primary: #1D4ED8;
+  --gw-primary-hover: #1E3A8A;
+  --gw-primary-soft: #EEF3FF;
+  --gw-selected-row: #F5F8FF;
+  /* Border of a selected / sending row */
+  --gw-primary-border: #BFD0F7;
+  --gw-danger: #B42318;
+  --gw-danger-border: #F1C4BE;
+  --gw-danger-soft: #FDECEA;
+  /* Border of a failed item */
+  --gw-danger-border-soft: #F4C7C1;
+  /* Item that needs attention (e.g. destination the new box can't take) */
+  --gw-warning-border: #F3D9B1;
+  --gw-warning-surface: #FFFBF4;
+  /* Card that is missing something (e.g. a proxy with no GPS model) */
+  --gw-warning-border-strong: #F2C98B;
+  /* Rows received late (5–10 / 10–30 / > 30 min): same fills as the Excel export (DELAY_FILL in views/monitoring/dlt.ts) */
+  --gw-delay-caution: #FFF9C4;
+  --gw-delay-warning: #FFE0B2;
+  --gw-delay-error: #FFCDD2;
+  /* Cell that says yes (e.g. ✓ in the model × proxy table) */
+  --gw-success-surface: #F1FAF4;
+  --gw-disabled: #9AA3AF;
+  /* Behind dialogs */
+  --gw-overlay: rgba(20, 24, 32, 0.45);
+  --gw-on-primary: #FFFFFF;
+
+  /* Badges: background / text */
+  --gw-badge-success-bg: #E7F4EC;
+  --gw-badge-success-fg: #17663A;
+  --gw-badge-warning-bg: #FDF1E3;
+  --gw-badge-warning-fg: #8A4304;
+  --gw-badge-neutral-bg: #F1F3F6;
+  --gw-badge-neutral-fg: #4A5260;
+  --gw-badge-primary-bg: #EEF3FF;
+  --gw-badge-primary-fg: #1D4ED8;
+  --gw-badge-danger-bg: #FDECEA;
+  --gw-badge-danger-fg: #B42318;
+  /* UPDATE action */
+  --gw-badge-purple-bg: #F3EEFB;
+  --gw-badge-purple-fg: #6B3FA0;
+  /* Dot / border accent for warning notes */
+  --gw-warning-accent: #B45309;
+
+  /* Radius */
+  --gw-radius-tag: 6px;
+  --gw-radius-control: 8px;
+  --gw-radius-box: 10px;
+  --gw-radius-card: 12px;
+  --gw-radius-dialog: 14px;
+  --gw-radius-pill: 999px;
+
+  /* Sizes */
+  --gw-control-height: 44px;
+  --gw-control-height-sm: 36px;
+  --gw-dialog-button: 46px;
+  --gw-icon-button: 40px;
+  --gw-segment-height: 36px;
+  --gw-option-min-height: 52px;
+
+  /* Spacing */
+  --gw-space-1: 4px;
+  --gw-space-2: 8px;
+  --gw-space-3: 12px;
+  --gw-space-4: 16px;
+  --gw-space-5: 20px;
+  --gw-space-6: 24px;
+}
+
+/* Dark theme: same roles, darker values (the design has no dark mode; these follow plugins/vuetify.ts) */
+.v-theme--dark {
+  --gw-bg: #111418;
+  --gw-surface: #1B1F24;
+  --gw-surface-soft: #262B33;
+  --gw-surface-muted: #20252C;
+  --gw-border: #2F353E;
+  --gw-border-row: #2A3038;
+  --gw-input-border: #3A414B;
+  --gw-text: #E6E9EE;
+  --gw-text-2: #A9B1BD;
+  --gw-text-3: #959DAA;
+  --gw-primary: #7AA2F7;
+  --gw-primary-hover: #A5C0FA;
+  --gw-primary-soft: #1E2A44;
+  --gw-selected-row: #1C2433;
+  --gw-primary-border: #34508A;
+  --gw-danger: #F27A6E;
+  --gw-danger-border: #5C2A26;
+  --gw-danger-soft: #3D1A17;
+  --gw-danger-border-soft: #6A2E28;
+  --gw-warning-border: #5A4120;
+  --gw-warning-surface: #2A2216;
+  --gw-warning-border-strong: #7A5A26;
+  --gw-delay-caution: #3A3410;
+  --gw-delay-warning: #3D2410;
+  --gw-delay-error: #3D1416;
+  --gw-success-surface: #16271D;
+  --gw-disabled: #4A515C;
+  --gw-on-primary: #0B1220;
+
+  --gw-badge-success-bg: #173A26;
+  --gw-badge-success-fg: #7FD8A4;
+  --gw-badge-warning-bg: #3D2A12;
+  --gw-badge-warning-fg: #F5B97A;
+  --gw-badge-neutral-bg: #262B33;
+  --gw-badge-neutral-fg: #A9B1BD;
+  --gw-badge-primary-bg: #1E2A44;
+  --gw-badge-primary-fg: #A5C0FA;
+  --gw-badge-danger-bg: #3D1A17;
+  --gw-badge-danger-fg: #F5A49B;
+  --gw-badge-purple-bg: #2E2340;
+  --gw-badge-purple-fg: #C9B2EE;
+  --gw-warning-accent: #F0A35B;
+}

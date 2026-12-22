@@ -2,22 +2,27 @@
 import dayjs from "dayjs";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useDisplay } from "vuetify";
 import {
   deviceApi,
   type DeviceLastStatusResponse,
   type DeviceTransMonitorResponse,
 } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import DetailList from "@/components/ui/DetailList.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import SideSheet from "@/components/ui/SideSheet.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
 import { formatDateTime, orDash } from "@/utils/format";
 import {
   agoText,
+  dateTimeMs,
   diffText,
   durationText,
   secondsSince,
-  STATUS_COLOR,
+  STATUS_TONE,
   SWIPE_IN,
-  timeOnly,
+  timeMs,
 } from "./lastStatus";
 
 type DestState = "SENT" | "STALE" | "FAILED";
@@ -34,9 +39,10 @@ const props = defineProps<{
 const open = defineModel<boolean>({ default: false });
 
 const { t } = useI18n();
-const { smAndDown } = useDisplay();
 const { loading, error, run } = useLoader();
 const info = ref<DeviceTransMonitorResponse>();
+/** The destinations of the current device have been asked for at least once */
+const loaded = ref(false);
 
 async function loadDestinations() {
   const serial = props.device?.serialNo;
@@ -45,21 +51,25 @@ async function loadDestinations() {
   // Ignore a late answer for a device that is no longer shown
   if (serial !== props.device?.serialNo) return;
   info.value = res?.devices?.find((d) => d.serialNo === serial);
+  loaded.value = true;
 }
 watch(
   () => [open.value, props.device?.serialNo, props.loadedAt],
   (now, before) => {
     // A different device: drop the old rows so they never show under the new one
-    if (now[1] !== before?.[1]) info.value = undefined;
+    if (now[1] !== before?.[1]) {
+      info.value = undefined;
+      loaded.value = false;
+    }
     loadDestinations();
   },
   { immediate: true },
 );
 
-const STATE_COLOR: Record<DestState, string> = {
+const STATE_TONE: Record<DestState, BadgeTone> = {
   SENT: "success",
-  STALE: "error",
-  FAILED: "error",
+  STALE: "danger",
+  FAILED: "danger",
 };
 
 // Lag = device recordTime − the recordTime last sent to that destination.
@@ -93,6 +103,9 @@ const sentCount = computed(
 );
 const problemCount = computed(
   () => destinations.value.length - sentCount.value,
+);
+const noDestinations = computed(
+  () => loaded.value && !error.value && !destinations.value.length,
 );
 
 const swipeText = computed(() => {
@@ -139,8 +152,8 @@ const compareRows = computed(() => {
 });
 const off = (v: number | null | undefined) =>
   v != null && Math.abs(v) > props.staleSec;
-// + = gateway behind (error), - = other system older (warning)
-const diffColor = (v: number) => (v > 0 ? "error" : "warning");
+// + = gateway behind (danger), - = other system older (warning)
+const diffTone = (v: number) => (v > 0 ? "danger" : "warning");
 
 /** driveInfo is JSON text; show it on one wrapping line */
 function prettyJson(v: string | null | undefined) {
@@ -192,7 +205,6 @@ const details = computed(() => {
       label: t("lastStatus.detail.driveInfo"),
       value: prettyJson(d.driveInfo),
       mono: true,
-      wrap: true,
     },
     {
       label: t("lastStatus.detail.eventTime"),
@@ -210,60 +222,28 @@ const details = computed(() => {
 </script>
 
 <template>
-  <v-navigation-drawer
-    v-model="open"
-    location="right"
-    temporary
-    :width="smAndDown ? 360 : 560"
-  >
+  <SideSheet v-model="open">
+    <template v-if="device" #title>
+      <span class="font-mono">{{ device.serialNo }}</span>
+    </template>
+    <template v-if="device" #subtitle>{{ subtitle }}</template>
+
     <template v-if="device">
-      <div class="d-flex align-start ga-2 pa-4 pb-2">
-        <div class="flex-grow-1">
-          <div class="text-h6 font-mono">{{ device.serialNo }}</div>
-          <div class="text-body-2 text-medium-emphasis">{{ subtitle }}</div>
-          <div class="d-flex flex-wrap align-center ga-2 mt-3">
-            <v-chip
-              size="small"
-              variant="tonal"
-              :color="STATUS_COLOR[device.status]"
-              class="font-weight-bold"
-            >
-              {{ statusText }}
-            </v-chip>
-            <v-chip
-              v-if="device.status !== 'NEVER'"
-              size="small"
-              variant="tonal"
-              :color="device.engineStatus ? 'success' : undefined"
-              class="font-weight-bold"
-            >
-              {{
-                t("lastStatus.detail.engine", {
-                  state: t(
-                    device.engineStatus
-                      ? "lastStatus.engine.on"
-                      : "lastStatus.engine.off",
-                  ),
-                })
-              }}
-            </v-chip>
-          </div>
-        </div>
-        <v-btn
-          icon="mdi-close"
-          variant="text"
-          size="small"
-          :aria-label="t('common.close')"
-          @click="open = false"
-        />
+      <div class="badges">
+        <StatusBadge :tone="STATUS_TONE[device.status]">{{ statusText }}</StatusBadge>
+        <StatusBadge v-if="device.status !== 'NEVER'" :tone="device.engineStatus ? 'success' : 'neutral'">
+          {{
+            t("lastStatus.detail.engine", {
+              state: t(device.engineStatus ? "lastStatus.engine.on" : "lastStatus.engine.off"),
+            })
+          }}
+        </StatusBadge>
       </div>
 
-      <div class="pa-4 pt-2 d-flex flex-column ga-5">
-        <section>
-          <div class="text-subtitle-2 font-weight-bold mb-2">
-            {{ t("lastStatus.detail.compare") }}
-          </div>
-          <v-table density="compact" class="dest border rounded">
+      <div>
+        <div class="block-title">{{ t("lastStatus.detail.compare") }}</div>
+        <div class="mini-wrap">
+          <table class="mini">
             <thead>
               <tr>
                 <th>{{ t("lastStatus.detail.system") }}</th>
@@ -273,223 +253,227 @@ const details = computed(() => {
             </thead>
             <tbody>
               <tr v-for="r in compareRows" :key="r.system">
-                <td class="text-no-wrap">{{ r.system }}</td>
-                <td class="font-mono text-no-wrap">
-                  {{ orDash(formatDateTime(r.time)) }}
-                </td>
-                <td class="text-no-wrap">
-                  <span
-                    v-if="r.diff === undefined"
-                    class="text-body-2 text-medium-emphasis"
-                  >
-                    {{ t("lastStatus.detail.reference") }}
-                  </span>
-                  <v-chip
-                    v-else-if="off(r.diff)"
-                    size="small"
-                    variant="tonal"
-                    :color="diffColor(r.diff!)"
-                    class="font-mono font-weight-bold"
-                  >
+                <td class="nowrap">{{ r.system }}</td>
+                <td class="font-mono mono-sm nowrap">{{ orDash(dateTimeMs(r.time)) }}</td>
+                <td class="font-mono mono-sm nowrap">
+                  <span v-if="r.diff === undefined" class="muted">{{ t("lastStatus.detail.reference") }}</span>
+                  <StatusBadge v-else-if="off(r.diff)" :tone="diffTone(r.diff!)" class="font-mono">
                     {{ diffText(r.diff) }}
-                  </v-chip>
-                  <span
-                    v-else
-                    class="font-mono"
-                    :class="
-                      r.diff == null ? 'text-medium-emphasis' : 'text-success'
-                    "
-                  >
-                    {{ diffText(r.diff) }}
-                  </span>
+                  </StatusBadge>
+                  <span v-else :class="r.diff == null ? 'none' : 'ok'">{{ diffText(r.diff) }}</span>
                 </td>
               </tr>
             </tbody>
-          </v-table>
-        </section>
-
-        <section>
-          <div class="d-flex align-center ga-2 mb-2">
-            <div class="text-subtitle-2 font-weight-bold">
-              {{ t("lastStatus.detail.destinations") }}
-            </div>
-            <v-spacer />
-            <v-btn
-              variant="outlined"
-              size="small"
-              :loading="loading"
-              @click="loadDestinations"
-            >
-              {{ t("lastStatus.reload") }}
-            </v-btn>
-          </div>
-          <div v-if="destinations.length" class="d-flex ga-2 mb-2">
-            <v-chip size="small" variant="tonal">
-              {{
-                t("lastStatus.detail.sentOf", {
-                  n: sentCount,
-                  total: destinations.length,
-                })
-              }}
-            </v-chip>
-            <v-chip
-              v-if="problemCount"
-              size="small"
-              variant="tonal"
-              color="error"
-            >
-              {{ t("lastStatus.detail.problems", { n: problemCount }) }}
-            </v-chip>
-          </div>
-
-          <v-alert
-            v-if="error"
-            type="error"
-            variant="tonal"
-            density="compact"
-            class="mb-2"
-            >{{ error }}</v-alert
-          >
-
-          <v-table density="compact" class="dest border rounded">
-            <thead>
-              <tr>
-                <th>{{ t("lastStatus.detail.destination") }}</th>
-                <th>{{ t("lastStatus.detail.lastSent") }}</th>
-                <th>{{ t("lastStatus.detail.lag") }}</th>
-                <th>{{ t("col.status") }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="loading && !destinations.length">
-                <td colspan="4" class="text-center text-medium-emphasis">
-                  <v-progress-circular indeterminate size="20" />
-                </td>
-              </tr>
-              <tr v-else-if="!destinations.length">
-                <td colspan="4" class="text-center text-medium-emphasis">
-                  {{ t("lastStatus.detail.noDestinations") }}
-                </td>
-              </tr>
-              <tr v-for="d in destinations" :key="`${d.proxyCode}-${d.tmId}`">
-                <td class="text-no-wrap">
-                  <div class="font-mono">{{ d.proxyCode }} #{{ d.tmId }}</div>
-                  <div
-                    v-if="d.typeLocation"
-                    class="text-caption text-medium-emphasis"
-                  >
-                    {{ d.typeLocation }}
-                  </div>
-                </td>
-                <td class="font-mono">
-                  <div>{{ timeOnly(d.sentTime) }}</div>
-                  <div
-                    v-if="d.sentAgo != null"
-                    class="text-caption text-medium-emphasis"
-                  >
-                    {{ agoText(d.sentAgo) }}
-                  </div>
-                </td>
-                <td>
-                  <v-chip
-                    v-if="d.stale"
-                    size="small"
-                    variant="tonal"
-                    color="error"
-                    class="font-weight-bold"
-                  >
-                    {{ durationText(d.lagSec) }}
-                  </v-chip>
-                  <span
-                    v-else-if="d.isEvent"
-                    class="text-body-2 text-medium-emphasis text-no-wrap"
-                  >
-                    {{ t("lastStatus.detail.byEvent") }}
-                  </span>
-                  <span v-else class="text-body-2 text-success">
-                    {{ d.lagSec == null ? "-" : t("lastStatus.detail.noLag") }}
-                  </span>
-                </td>
-                <td>
-                  <v-chip
-                    size="small"
-                    variant="tonal"
-                    :color="STATE_COLOR[d.state]"
-                  >
-                    {{ t(`lastStatus.detail.state.${d.state}`) }}
-                  </v-chip>
-                  <div
-                    v-if="d.state === 'FAILED' && d.sentMsgReply"
-                    class="text-caption font-mono reply mt-1"
-                  >
-                    {{ d.sentMsgReply }}
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </v-table>
-        </section>
-
-        <dl class="details">
-          <template v-for="row in details" :key="row.label">
-            <dt class="text-medium-emphasis">{{ row.label }}</dt>
-            <dd :class="{ 'font-mono': row.mono, 'pre-wrap': row.wrap }">
-              {{ row.value }}
-            </dd>
-          </template>
-        </dl>
-
-        <div class="d-flex flex-wrap ga-4 text-body-2">
-          <a
-            v-if="hasPosition"
-            :href="mapsUrl"
-            target="_blank"
-            rel="noopener"
-            class="text-primary"
-          >
-            {{ t("lastStatus.detail.openMap") }}
-            <v-icon icon="mdi-open-in-new" size="14" />
-          </a>
-          <router-link
-            :to="{
-              name: 'device-data-transmission',
-              query: { serial: device.serialNo },
-            }"
-            class="text-primary"
-          >
-            {{ t("lastStatus.detail.toTransmission") }} →
-          </router-link>
-          <router-link
-            :to="{ name: 'dlt-history', query: { mId: String(device.mId) } }"
-            class="text-primary"
-          >
-            {{ t("lastStatus.detail.toDltHistory") }} →
-          </router-link>
+          </table>
         </div>
       </div>
+
+      <section class="tx" aria-labelledby="ls-tx-title">
+        <div class="tx__head">
+          <h3 id="ls-tx-title" class="tx__title">{{ t("lastStatus.detail.destinations") }}</h3>
+          <BaseButton size="xs" :loading="loading" @click="loadDestinations">
+            {{ t("lastStatus.reload") }}
+          </BaseButton>
+        </div>
+
+        <div v-if="loading && !destinations.length" class="tx__loading" role="status">
+          {{ t("lastStatus.detail.txLoading") }}
+        </div>
+        <NoticeBox v-if="error" tone="danger">
+          {{ t("lastStatus.detail.txError") }}
+          <span class="error-detail font-mono">{{ error }}</span>
+        </NoticeBox>
+
+        <template v-if="destinations.length">
+          <div class="badges badges--tight">
+            <StatusBadge :tone="problemCount ? 'neutral' : 'success'">
+              {{ t("lastStatus.detail.sentOf", { n: sentCount, total: destinations.length }) }}
+            </StatusBadge>
+            <StatusBadge v-if="problemCount" tone="danger">
+              {{ t("lastStatus.detail.problems", { n: problemCount }) }}
+            </StatusBadge>
+          </div>
+
+          <div class="mini-wrap">
+            <table class="mini mini--sm">
+              <thead>
+                <tr>
+                  <th>{{ t("lastStatus.detail.destination") }}</th>
+                  <th>{{ t("lastStatus.detail.lastSent") }}</th>
+                  <th>{{ t("lastStatus.detail.lag") }}</th>
+                  <th>{{ t("col.status") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="d in destinations" :key="`${d.proxyCode}-${d.tmId}`">
+                  <td class="nowrap">
+                    <span class="font-mono">{{ d.proxyCode }} #{{ d.tmId }}</span>
+                    <span v-if="d.typeLocation" class="cell-sub">{{ d.typeLocation }}</span>
+                  </td>
+                  <td class="font-mono nowrap">
+                    {{ timeMs(d.sentTime) }}
+                    <span v-if="d.sentAgo != null" class="cell-sub">{{ agoText(d.sentAgo) }}</span>
+                  </td>
+                  <td class="nowrap">
+                    <StatusBadge v-if="d.stale" tone="danger">{{ durationText(d.lagSec) }}</StatusBadge>
+                    <span v-else-if="d.isEvent" class="lag-note">{{ t("lastStatus.detail.byEvent") }}</span>
+                    <span v-else class="lag-note" :class="{ ok: d.lagSec != null }">
+                      {{ d.lagSec == null ? "-" : t("lastStatus.detail.noLag") }}
+                    </span>
+                  </td>
+                  <td>
+                    <StatusBadge :tone="STATE_TONE[d.state]">
+                      {{ t(`lastStatus.detail.state.${d.state}`) }}
+                    </StatusBadge>
+                    <span v-if="d.state === 'FAILED' && d.sentMsgReply" class="cell-sub font-mono reply">
+                      {{ d.sentMsgReply }}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <div v-if="noDestinations" class="tx__none">
+          {{ t("lastStatus.detail.noDestinations") }} ·
+          <router-link
+            :to="{ name: 'proxy-assign-destination', query: { serial: device.serialNo } }"
+            @click="open = false"
+          >
+            {{ t("lastStatus.detail.toAssign") }} →
+          </router-link>
+        </div>
+      </section>
+
+      <DetailList :items="details" :label-width="150" />
+
+      <div class="links">
+        <a v-if="hasPosition" :href="mapsUrl" target="_blank" rel="noopener">
+          {{ t("lastStatus.detail.openMap") }} ↗
+        </a>
+        <router-link :to="{ name: 'device-data-transmission', query: { serial: device.serialNo } }">
+          {{ t("lastStatus.detail.toTransmission") }} →
+        </router-link>
+        <router-link :to="{ name: 'dlt-history', query: { mId: String(device.mId) } }">
+          {{ t("lastStatus.detail.toDltHistory") }} →
+        </router-link>
+      </div>
     </template>
-  </v-navigation-drawer>
+  </SideSheet>
 </template>
 
 <style scoped>
-.details {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 24px;
-  margin: 0;
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-2);
 }
-.details dd {
-  margin: 0;
-  min-width: 0;
+.badges--tight {
+  gap: 6px;
 }
-.pre-wrap,
+.block-title {
+  margin-bottom: 6px;
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
+}
+.mini-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+}
+.mini {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--gw-font-size-sm);
+}
+.mini--sm {
+  font-size: var(--gw-font-size-xs);
+}
+.mini th {
+  padding: 10px var(--gw-space-3);
+  border-bottom: 1px solid var(--gw-border);
+  background: var(--gw-surface-muted);
+  color: var(--gw-text-3);
+  font-size: var(--gw-font-size-2xs);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.mini td {
+  padding: 10px var(--gw-space-3);
+  border-bottom: 1px solid var(--gw-border-row);
+  vertical-align: top;
+}
+.mini tbody tr:last-child td {
+  border-bottom: 0;
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.muted {
+  color: var(--gw-text-3);
+}
+.none {
+  color: var(--gw-disabled);
+}
+.ok {
+  color: var(--gw-badge-success-fg);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
 .reply {
+  margin-top: 2px;
   white-space: pre-wrap;
   word-break: break-all;
 }
-.dest td {
-  vertical-align: top;
-  padding-top: 8px !important;
-  padding-bottom: 8px !important;
+.lag-note {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.lag-note.ok {
+  color: var(--gw-badge-success-fg);
+}
+.tx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
+}
+.tx__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
+.tx__title {
+  margin: 0;
+  font-size: var(--gw-font-size-sm);
+  font-weight: 600;
+}
+.tx__loading {
+  padding: var(--gw-space-3);
+  border: 1px dashed var(--gw-input-border);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+.error-detail {
+  font-size: var(--gw-font-size-2xs);
+}
+.tx__none {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  font-size: var(--gw-font-size-sm);
 }
 </style>

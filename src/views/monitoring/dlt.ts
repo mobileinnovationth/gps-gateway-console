@@ -1,11 +1,14 @@
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
+
 /** DLT sentStatus: 0 = not sent yet, 1 = sent, 2 = failed */
 export type DltStatus = "notSent" | "sent" | "failed" | "other";
 
-export const DLT_STATUS: Record<DltStatus, { color?: string }> = {
-  notSent: { color: "grey" },
-  sent: { color: "success" },
-  failed: { color: "error" },
-  other: { color: "warning" },
+/** Badge tone of each sentStatus */
+export const DLT_STATUS: Record<DltStatus, BadgeTone> = {
+  notSent: "neutral",
+  sent: "success",
+  failed: "danger",
+  other: "warning",
 };
 
 export function dltStatus(v: number | null | undefined): DltStatus {
@@ -28,6 +31,12 @@ export function receiveDelayColor(sec: number | null | undefined) {
   if (sec < 10 * 60) return "caution";
   if (sec <= 30 * 60) return "warning";
   return "error";
+}
+
+/** Global table row class for the delay band (app.css row--delay-*), for DataTable row-class */
+export function delayRowClass(sec: number | null | undefined) {
+  const c = receiveDelayColor(sec);
+  return c ? `row--delay-${c}` : undefined;
 }
 
 /** Excel row fills matching receiveDelayColor (yellow / orange / red) */

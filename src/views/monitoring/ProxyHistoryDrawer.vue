@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { useDisplay } from "vuetify";
 import type { DeviceProxyHistoryResponse } from "@/api";
+import DetailList from "@/components/ui/DetailList.vue";
+import SideSheet from "@/components/ui/SideSheet.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { dateTimeMs, durationText } from "./lastStatus";
 import {
   driverOf,
-  PROXY_SEND_COLOR,
+  PROXY_SEND_TONE,
   PROXY_SLOW_SEC,
   sendDelay,
   sendState,
@@ -16,7 +18,6 @@ const props = defineProps<{ row?: DeviceProxyHistoryResponse }>();
 const open = defineModel<boolean>({ default: false });
 
 const { t } = useI18n();
-const { smAndDown } = useDisplay();
 
 /** "—" for null, undefined and blank strings */
 const dash = (v: unknown) =>
@@ -33,12 +34,6 @@ const STATUS_NAME = {
 
 const state = computed(() => (props.row ? sendState(props.row) : "notSent"));
 const delay = computed(() => (props.row ? sendDelay(props.row) : null));
-
-const title = computed(() => {
-  const r = props.row;
-  if (!r) return "";
-  return `${r.proxyCode} #${r.tmId} · ${time(r.recordTime)}`;
-});
 
 const subtitle = computed(() => {
   const r = props.row;
@@ -69,7 +64,7 @@ const details = computed(() => {
     },
     { label: "tl_Id", value: dash(r.tl_Id) },
     { label: "CreatedAt", value: time(r.CreatedAt) },
-  ];
+  ].map((d) => ({ ...d, mono: true }));
 });
 
 /** Pretty-printed JSON; a string that is not JSON is shown as is */
@@ -90,94 +85,62 @@ const reply = computed(() => pretty(props.row?.sentMsgReply));
 </script>
 
 <template>
-  <v-navigation-drawer
-    v-model="open"
-    location="right"
-    temporary
-    :width="smAndDown ? 360 : 720"
-  >
-    <template v-if="row">
-      <div class="d-flex align-start ga-2 pa-6 pb-2">
-        <div class="flex-grow-1 min-w-0">
-          <div class="text-h6 font-weight-bold">{{ title }}</div>
-          <div class="text-body-2 text-medium-emphasis">{{ subtitle }}</div>
-          <div class="d-flex flex-wrap ga-2 mt-4">
-            <v-chip
-              size="small"
-              variant="tonal"
-              :color="PROXY_SEND_COLOR[state]"
-              class="font-weight-bold"
-            >
-              {{ t(`proxyHistory.state.${state}`) }}
-            </v-chip>
-            <v-chip
-              size="small"
-              variant="tonal"
-              :color="delay != null && delay > PROXY_SLOW_SEC ? 'warning' : 'grey'"
-              class="font-weight-bold"
-            >
-              {{ t("proxyHistory.col.delay") }}
-              {{ delay == null ? "—" : durationText(delay) }}
-            </v-chip>
-          </div>
-        </div>
-        <v-btn
-          icon="mdi-close"
-          variant="tonal"
-          size="small"
-          rounded="lg"
-          :aria-label="t('common.close')"
-          @click="open = false"
-        />
-      </div>
-
-      <div class="pa-6 pt-2 d-flex flex-column ga-5">
-        <dl class="details">
-          <template v-for="d in details" :key="d.label">
-            <dt class="text-medium-emphasis">{{ d.label }}</dt>
-            <dd class="font-mono">{{ d.value }}</dd>
-          </template>
-        </dl>
-
-        <section>
-          <div class="text-body-2 font-weight-bold mb-2">
-            {{ t("proxyHistory.detail.locationJson") }}
-          </div>
-          <pre class="box font-mono text-body-2">{{ locationJson }}</pre>
-        </section>
-
-        <section>
-          <div class="text-body-2 font-weight-bold mb-2">
-            {{ t("proxyHistory.detail.reply") }}
-          </div>
-          <pre class="box font-mono text-body-2">{{ reply }}</pre>
-        </section>
-      </div>
+  <SideSheet v-model="open">
+    <template v-if="row" #title>
+      <span class="font-mono">{{ row.proxyCode }} #{{ row.tmId }}</span>
+      · {{ time(row.recordTime) }}
     </template>
-  </v-navigation-drawer>
+    <template v-if="row" #subtitle>{{ subtitle }}</template>
+
+    <template v-if="row">
+      <div class="badges">
+        <StatusBadge :tone="PROXY_SEND_TONE[state]">
+          {{ t(`proxyHistory.state.${state}`) }}
+        </StatusBadge>
+        <StatusBadge :tone="delay != null && delay > PROXY_SLOW_SEC ? 'warning' : 'neutral'">
+          {{ t("proxyHistory.col.delay") }}
+          {{ delay == null ? "—" : durationText(delay) }}
+        </StatusBadge>
+      </div>
+
+      <DetailList :items="details" :label-width="150" class="details" />
+
+      <section>
+        <h3 class="block-title">{{ t("proxyHistory.detail.locationJson") }}</h3>
+        <pre class="json font-mono">{{ locationJson }}</pre>
+      </section>
+
+      <section>
+        <h3 class="block-title">{{ t("proxyHistory.detail.reply") }}</h3>
+        <pre class="json font-mono">{{ reply }}</pre>
+      </section>
+    </template>
+  </SideSheet>
 </template>
 
 <style scoped>
-.min-w-0 {
-  min-width: 0;
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-2);
 }
-.details {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  gap: 10px 16px;
-  margin: 0;
+.details :deep(dd.font-mono) {
+  font-size: var(--gw-font-size-xs);
 }
-.details dd {
-  margin: 0;
-  min-width: 0;
-  word-break: break-all;
+.block-title {
+  margin: 0 0 6px;
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
 }
-.box {
+.json {
   margin: 0;
-  padding: 16px;
-  border-radius: 8px;
-  border: 1px solid rgb(var(--v-theme-input-border));
-  background: rgb(var(--v-theme-surface-soft));
+  padding: var(--gw-space-3);
+  overflow: auto;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-2xs);
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
 }

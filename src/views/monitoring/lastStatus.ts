@@ -1,14 +1,20 @@
 import dayjs from "dayjs";
 import type { DeviceLastStatus, ProxyLastState } from "@/api";
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { i18n } from "@/i18n";
 
 const t = i18n.global.t;
 
-export const STATUS_COLOR: Record<DeviceLastStatus, string> = {
+/** StatusBadge tone of a device's status */
+export const STATUS_TONE: Record<DeviceLastStatus, BadgeTone> = {
   ONLINE: "success",
-  OFFLINE: "error",
-  NEVER: "grey",
+  OFFLINE: "danger",
+  NEVER: "neutral",
 };
+
+/** StatusBadge tone of a category: FEL blue, the others (FEP) purple */
+export const categoryTone = (categoryId: string): BadgeTone =>
+  categoryId === "FEL" ? "primary" : "purple";
 
 /** swipeType 1 = card in, anything else = card out */
 export const SWIPE_IN = 1;

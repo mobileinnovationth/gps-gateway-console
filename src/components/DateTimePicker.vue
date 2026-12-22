@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
 import { computed, ref, watch } from "vue";
+import FormField from "@/components/ui/FormField.vue";
 import { toInputDate } from "@/utils/format";
 
 // Value is a datetime-local string `YYYY-MM-DDTHH:mm`
@@ -14,6 +15,8 @@ const props = defineProps<{
   required?: boolean;
   /** Time (HH:mm) set whenever a new day is picked, e.g. 00:00 / 23:59 */
   dayTime?: string;
+  /** Design layout: the label above a 44px field (FormField) instead of inside it */
+  stacked?: boolean;
 }>();
 
 function pickDate(d: unknown) {
@@ -58,6 +61,7 @@ function apply() {
 </script>
 
 <template>
+  <component :is="stacked ? FormField : 'div'" v-bind="stacked ? { label, required } : {}">
   <v-menu
     v-model="open"
     :close-on-content-click="false"
@@ -67,8 +71,8 @@ function apply() {
       <v-text-field
         v-bind="menuProps"
         :model-value="display"
-        :label="label"
-        :class="{ required }"
+        :label="stacked ? undefined : label"
+        :class="stacked ? 'gw-field' : { required }"
         prepend-inner-icon="mdi-calendar-clock"
         density="compact"
         :hint="hint"
@@ -107,4 +111,5 @@ function apply() {
       </v-card-actions>
     </v-card>
   </v-menu>
+  </component>
 </template>

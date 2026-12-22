@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import dayjs from "dayjs";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -10,12 +11,23 @@ import {
   type DeviceMasterSaveRequest,
   type DevicesResponse,
 } from "@/api";
-import DataTablePage from "@/components/DataTablePage.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import IconButton from "@/components/ui/IconButton.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SearchInput from "@/components/ui/SearchInput.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import SideDrawer from "@/components/ui/SideDrawer.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
 import { useNotify } from "@/composables/useNotify";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
+import { downloadExcel } from "@/utils/format";
 
 type Status = "active" | "pending" | "deleted";
+type Filter = "all" | Status;
 type Row = DevicesResponse & {
   tmCount?: number;
   statusKey: Status;
@@ -23,41 +35,41 @@ type Row = DevicesResponse & {
 };
 type AddCheck = { kind: "new" } | { kind: "reopen" | "exists"; row: Row };
 type ProviderDevice = DeviceFELite | DeviceFEPro;
+type Panel = "add" | "update" | "duplicate" | "delete" | "restore";
 
 // FEP devices (D1DLT_MDL) have no accountID / deviceID
 const NO_ACCOUNT_CATEGORY = "FEP";
 const isFEL = (d: ProviderDevice): d is DeviceFELite => "accountID" in d;
-const TAG_COLOR: Record<AddCheck["kind"], string | undefined> = {
-  new: "primary",
-  reopen: "warning",
-  exists: undefined,
-};
 
-const headers = [
-  { title: "col.serial", key: "serialNo" },
-  { title: "col.category", key: "categoryId" },
-  { title: "col.plateNo", key: "plateNo" },
-  { title: "col.gpsModel", key: "GPSModelName" },
-  { title: "col.destinations", key: "tmCount" },
-  { title: "col.status", key: "status" },
-];
-
-const STATUS_COLOR: Record<Status, string> = {
+const STATUS_TONE: Record<Status, BadgeTone> = {
   active: "success",
   pending: "warning",
-  deleted: "secondary",
+  deleted: "neutral",
+};
+const TAG_TONE: Record<AddCheck["kind"], BadgeTone> = {
+  new: "primary",
+  reopen: "warning",
+  exists: "neutral",
+};
+// Result of checking the picked box against master: note color and dot
+const CHECK_TONE: Record<AddCheck["kind"], "primary" | "warning" | "danger"> = {
+  new: "primary",
+  reopen: "warning",
+  exists: "danger",
 };
 
 const assignRoute = { name: "proxy-assign-destination" };
 
 const { t } = useI18n();
+const heading = usePageHeading();
 const master = ref<DeviceMasterResponse>();
 // null while the destination count API is unavailable
 const destCounts = ref<Record<number, number> | null>(null);
-const filter = ref<"all" | Status>("all");
+const filter = ref<Filter>("all");
+const serialQuery = ref("");
 const { loading, error, run } = useLoader();
 const notify = useNotify();
-const { can } = usePermission();
+const { can, item: menuItem } = usePermission();
 
 const allRows = computed<Row[]>(() =>
   (master.value?.devices ?? []).map((d) => {
@@ -69,7 +81,7 @@ const allRows = computed<Row[]>(() =>
       : tmCount === 0
         ? "pending"
         : "active";
-    // status holds the label so filtering and Excel export use the shown text
+    // status holds the label so Excel export uses the shown text
     return {
       ...d,
       tmCount,
@@ -79,7 +91,7 @@ const allRows = computed<Row[]>(() =>
   }),
 );
 
-const matches = (r: Row, f: typeof filter.value) =>
+const matches = (r: Row, f: Filter) =>
   f === "all" || (f === "active" ? !r.deleted : r.statusKey === f);
 
 const filters = computed(() =>
@@ -91,8 +103,38 @@ const filters = computed(() =>
   })),
 );
 
-const rows = computed(() =>
-  allRows.value.filter((r) => matches(r, filter.value)),
+const rows = computed(() => {
+  const q = serialQuery.value.trim().toLowerCase();
+  return allRows.value.filter(
+    (r) =>
+      matches(r, filter.value) &&
+      (!q || r.serialNo.toLowerCase().includes(q)),
+  );
+});
+
+const dataHeaders = computed(() => [
+  { title: t("col.serial"), key: "serialNo" },
+  { title: t("col.category"), key: "categoryId" },
+  { title: t("col.plateNo"), key: "plateNo" },
+  { title: t("col.gpsModel"), key: "GPSModelName" },
+  { title: t("col.destinations"), key: "tmCount" },
+  { title: t("col.status"), key: "status" },
+]);
+const rowActions = computed(
+  () => can("update") || can("duplicate") || can("delete"),
+);
+const headers = computed(() =>
+  rowActions.value
+    ? [
+        ...dataHeaders.value,
+        {
+          title: t("common.actions"),
+          key: "actions",
+          sortable: false,
+          align: "end" as const,
+        },
+      ]
+    : dataHeaders.value,
 );
 
 // The API reports partial failures per section
@@ -116,13 +158,29 @@ async function load() {
   destCounts.value = counts;
 }
 
-// ---- Side panel: Add / Update / Delete ----
+const exporting = ref(false);
+async function exportExcel() {
+  exporting.value = true;
+  try {
+    await downloadExcel(
+      `${menuItem.value?.name ?? "master"}-${dayjs().format("YYYYMMDD-HHmmss")}.xlsx`,
+      dataHeaders.value,
+      rows.value as unknown as Record<string, unknown>[],
+    );
+  } finally {
+    exporting.value = false;
+  }
+}
 
-const panel = ref<"add" | "update" | "duplicate" | "delete" | "restore" | null>(
-  null,
-);
+// ---- Side panel: Add / Update / Duplicate / Delete / Restore ----
+
+const panel = ref<Panel | null>(null);
 const target = ref<Row>();
 const saving = ref(false);
+// The row open in the panel is highlighted in the table
+const selectedId = computed(() =>
+  panel.value && panel.value !== "add" ? target.value?.mId : undefined,
+);
 
 // Add: pick a category, then a device from its provider (POST /provider/device)
 const addCat = ref("");
@@ -250,6 +308,8 @@ const visibleProviderRows = computed(() =>
 );
 
 function pickDevice(d: ProviderDevice) {
+  // A box already active in master can't be added (use Update)
+  if (tagOf(d.serialNumber) === "exists") return;
   picked.value = d;
   const row = findSerial(d.serialNumber);
   if (row?.deleted) return fillForm(row);
@@ -303,7 +363,7 @@ function close() {
   target.value = undefined;
 }
 
-// The device list from /device/master includes closed devices, so the check runs on it
+// The device list from /device/master includes deleted devices, so the check runs on it
 const addCheck = computed<AddCheck | null>(() => {
   if (!picked.value) return null;
   const row = findSerial(picked.value.serialNumber);
@@ -322,6 +382,13 @@ const serialTaken = computed(
     (serialChanged.value || panel.value === "duplicate") &&
     !!findSerial(form.serialNo.trim()),
 );
+
+// Delete is a soft delete, allowed only once the device sends to no destination.
+// Without the count API the number is unknown, so Delete stays off.
+const deleteState = computed<"ok" | "blocked" | "unknown">(() => {
+  const n = target.value?.tmCount;
+  return n === undefined ? "unknown" : n > 0 ? "blocked" : "ok";
+});
 
 const view = computed(() => {
   const d = target.value;
@@ -350,7 +417,10 @@ const view = computed(() => {
     else if (c.kind === "new") {
       Object.assign(v, {
         showForm: true,
-        formHint: t("master.form.hintNew"),
+        formHint:
+          addCat.value === NO_ACCOUNT_CATEGORY
+            ? t("master.form.hintNewNoAccount", { category: addCat.value })
+            : t("master.form.hintNew"),
         next: nextInstall,
       });
       steps.push([
@@ -383,7 +453,7 @@ const view = computed(() => {
     });
     steps.push([
       t("master.step.reopen"),
-      t("master.step.reopenDetail", { mId: d.mId }),
+      t("master.step.restoreDetail", { mId: d.mId }),
     ]);
     steps.push([
       t("master.step.destinations"),
@@ -434,7 +504,9 @@ const view = computed(() => {
       danger: true,
       ok: t("master.delete.ok"),
     });
-    steps.push([t("master.step.delete"), t("master.step.deleteDetail")]);
+    if (deleteState.value === "ok")
+      steps.push([t("master.step.delete"), t("master.step.deleteDetail")]);
+    else v.okDisabled = true;
   }
 
   if (v.showForm && !formValid.value) v.okDisabled = true;
@@ -475,536 +547,718 @@ onMounted(load);
 </script>
 
 <template>
-  <v-row>
-    <v-col cols="12" :lg="panel ? 8 : 12">
-      <DataTablePage
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>
+      <i18n-t keypath="master.desc" scope="global">
+        <template #link>
+          <router-link :to="assignRoute">Assign Destination</router-link>
+        </template>
+      </i18n-t>
+    </template>
+    <template #actions>
+      <BaseButton
+        v-if="can('export')"
+        icon="mdi-tray-arrow-down"
+        :disabled="!rows.length"
+        :loading="exporting"
+        @click="exportExcel"
+      >
+        {{ t("common.export") }}
+      </BaseButton>
+      <BaseButton v-if="can('add')" variant="primary" icon="mdi-plus" @click="openAdd">
+        {{ t("common.add") }}
+      </BaseButton>
+    </template>
+  </PageHeader>
+
+  <div class="master">
+    <section class="master__list" :aria-label="t('master.listLabel')">
+      <div class="master__toolbar">
+        <SearchInput
+          v-model="serialQuery"
+          :label="t('master.searchSerial')"
+          mono
+          class="master__search"
+        />
+        <SegmentedFilter v-model="filter" :options="filters" :label="t('col.status')" />
+      </div>
+
+      <div v-if="sectionErrors.length || error || !destCounts" class="master__alerts">
+        <v-alert
+          v-for="[name, e] in sectionErrors"
+          :key="name"
+          type="warning"
+          density="compact"
+        >
+          {{ name }}: {{ e }}
+        </v-alert>
+        <v-alert v-if="error" type="error" density="compact">{{ error }}</v-alert>
+        <v-alert v-if="master && !destCounts" type="info" density="compact">
+          {{ t("master.noCountApi") }}
+        </v-alert>
+      </div>
+
+      <DataTable
         :headers="headers"
         :items="rows"
+        item-value="mId"
         :loading="loading"
-        :error="error"
-        :search-text="t('common.refresh')"
-        @search="load"
-        @add="openAdd"
-        @edit="openUpdate"
-        @duplicate="openDuplicate"
-        @delete="openDelete"
-        :hide-row-actions="(r: Row) => r.deleted"
+        :selected="selectedId"
       >
-        <template #actions-extra="{ item }">
-          <v-btn
-            v-if="item.deleted && can('update')"
-            variant="outlined"
-            color="primary"
-            size="small"
-            prepend-icon="mdi-restore"
-            @click="openRestore(item)"
-          >
-            {{ t("master.restore.title") }}
-          </v-btn>
-        </template>
-        <template #filters>
-          <v-col cols="auto">
-            <v-btn-toggle
-              v-model="filter"
-              mandatory
-              class="segmented"
-              :aria-label="t('col.status')"
-            >
-              <v-btn
-                v-for="f in filters"
-                :key="f.value"
-                :value="f.value"
-                :disabled="f.disabled"
-                variant="text"
-              >
-                {{ f.label
-                }}<span class="text-medium-emphasis ms-1">{{ f.count }}</span>
-              </v-btn>
-            </v-btn-toggle>
-          </v-col>
-        </template>
-        <template #alerts>
-          <v-alert
-            v-for="[name, e] in sectionErrors"
-            :key="name"
-            type="warning"
-            variant="tonal"
-            density="compact"
-            class="mt-2"
-          >
-            {{ name }}: {{ e }}
-          </v-alert>
-        </template>
-
         <template #item.serialNo="{ item }">
           <span class="font-mono">{{ item.serialNo }}</span>
-          <div class="text-caption text-medium-emphasis">
-            mId {{ item.mId }}
-          </div>
+          <span class="cell-sub">mId {{ item.mId }}</span>
         </template>
         <template #item.plateNo="{ item }">
           {{ item.plateNo || "-" }}
-          <div class="text-caption text-medium-emphasis">
-            {{ item.provinceName }}
-          </div>
+          <span class="cell-sub">{{ item.provinceName }}</span>
         </template>
         <template #item.tmCount="{ item }">
-          <span
-            v-if="item.tmCount === undefined || (item.deleted && !item.tmCount)"
-            >-</span
-          >
-          <router-link v-else-if="item.tmCount" :to="assignRoute">{{
-            t("master.destCount", { n: item.tmCount })
-          }}</router-link>
-          <router-link v-else :to="assignRoute">{{
-            t("master.notSet")
-          }}</router-link>
+          <span v-if="item.tmCount === undefined || (item.deleted && !item.tmCount)">—</span>
+          <router-link v-else :to="assignRoute" class="dest-link">
+            {{ item.tmCount ? t("master.destCount", { n: item.tmCount }) : t("master.notSet") }}
+          </router-link>
         </template>
         <template #item.status="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="STATUS_COLOR[item.statusKey as Status]"
-            class="font-weight-bold"
-          >
-            {{ item.status }}
-          </v-chip>
+          <StatusBadge :tone="STATUS_TONE[item.statusKey as Status]">{{ item.status }}</StatusBadge>
         </template>
-      </DataTablePage>
-    </v-col>
-
-    <v-col v-if="panel" cols="12" lg="4">
-      <v-card :aria-label="view.title">
-        <v-card-item>
-          <v-card-title>{{ view.title }}</v-card-title>
-          <v-card-subtitle>{{ view.sub }}</v-card-subtitle>
-          <template #append>
-            <v-btn
-              icon="mdi-close"
-              variant="text"
-              size="small"
-              :aria-label="t('common.close')"
-              @click="close"
-            />
-          </template>
-        </v-card-item>
-        <v-divider />
-
-        <v-card-text class="d-flex flex-column ga-4">
-          <template v-if="panel === 'add'">
-            <!-- 1. Category -->
-            <div class="d-flex flex-column ga-2">
-              <div class="text-body-2 font-weight-bold">
-                <v-avatar size="20" color="primary" class="text-caption me-1"
-                  >1</v-avatar
-                >
-                {{ t("master.add.pickCategory") }}
-              </div>
-              <div class="cat-grid" role="radiogroup">
-                <v-card
-                  v-for="c in master?.categories ?? []"
-                  :key="c.categoryId"
-                  role="radio"
-                  :aria-checked="addCat === c.categoryId"
-                  variant="outlined"
-                  :class="[
-                    'cat-card',
-                    { 'cat-card--on': addCat === c.categoryId },
-                  ]"
-                  @click="pickCategory(c.categoryId)"
-                >
-                  <v-card-text class="pa-2 px-3">
-                    <div class="font-mono font-weight-bold">
-                      {{ c.categoryId }}
-                    </div>
-                    <div class="text-caption text-medium-emphasis">
-                      {{ c.categoryName }}
-                      <template v-if="providerDevices[c.categoryId]">
-                        ·
-                        {{
-                          t("master.add.deviceCount", {
-                            n: providerDevices[c.categoryId].length,
-                          })
-                        }}
-                      </template>
-                      <v-progress-circular
-                        v-else-if="providerPending[c.categoryId]"
-                        indeterminate
-                        size="12"
-                        width="2"
-                        class="ms-1"
-                        :aria-label="t('master.add.loading')"
-                      />
-                    </div>
-                  </v-card-text>
-                </v-card>
-              </div>
-            </div>
-
-            <!-- 2. Device from the provider -->
-            <div class="d-flex flex-column ga-2">
-              <div class="text-body-2 font-weight-bold">
-                <v-avatar size="20" color="primary" class="text-caption me-1"
-                  >2</v-avatar
-                >
-                {{ t("master.add.pickDevice") }}
-              </div>
-              <v-text-field
-                v-model="providerQuery"
-                :placeholder="t('master.add.searchDevice')"
-                prepend-inner-icon="mdi-magnify"
-                density="compact"
-                clearable
-                :disabled="providerLoading"
-                hide-details
+        <template #item.actions="{ item }">
+          <div class="row-actions">
+            <template v-if="!item.deleted">
+              <IconButton
+                v-if="can('update')"
+                icon="mdi-pencil-outline"
+                :label="`${t('common.update')} ${item.serialNo}`"
+                :tip="t('common.update')"
+                @click="openUpdate(item)"
               />
-              <v-alert
-                v-if="providerErrors[addCat]"
-                type="error"
-                variant="tonal"
-                density="compact"
-              >
-                {{ providerErrors[addCat] }}
-              </v-alert>
-              <v-sheet
-                border
-                rounded="lg"
-                class="device-list"
-                :aria-busy="providerLoading"
-              >
-                <template v-if="providerLoading">
-                  <v-progress-linear indeterminate color="primary" />
-                  <div class="text-caption text-medium-emphasis px-3 pt-2">
-                    {{ t("master.add.loading") }}
-                  </div>
-                  <v-skeleton-loader
-                    v-for="i in 4"
-                    :key="i"
-                    type="list-item-two-line"
-                  />
-                </template>
-                <v-list v-else density="compact" class="py-0" role="listbox">
-                  <v-list-item
-                    v-for="r in visibleProviderRows"
-                    :key="r.device.serialNumber"
-                    :active="picked?.serialNumber === r.device.serialNumber"
-                    :disabled="r.tag === 'exists'"
-                    color="primary"
-                    class="border-b"
-                    @click="pickDevice(r.device)"
-                  >
-                    <v-list-item-title class="font-mono">{{
-                      r.device.serialNumber
-                    }}</v-list-item-title>
-                    <v-list-item-subtitle>{{ r.sub }}</v-list-item-subtitle>
-                    <template #append>
-                      <v-chip
-                        size="small"
-                        variant="tonal"
-                        :color="TAG_COLOR[r.tag]"
-                        class="font-weight-bold"
-                      >
-                        {{ t(`master.add.tag.${r.tag}`) }}
-                      </v-chip>
-                    </template>
-                  </v-list-item>
-                  <v-list-item
-                    v-if="!providerRows.length"
-                    class="text-medium-emphasis"
-                  >
-                    {{ t("master.add.noDevices") }}
-                  </v-list-item>
-                  <div
-                    v-if="providerRows.length > providerLimit"
-                    class="text-center pa-2"
-                  >
-                    <v-btn
-                      variant="text"
-                      color="primary"
-                      size="small"
-                      @click="providerLimit += PROVIDER_PAGE"
-                    >
-                      {{
-                        t("master.add.loadMore", {
-                          shown: visibleProviderRows.length,
-                          total: providerRows.length,
-                        })
-                      }}
-                    </v-btn>
-                  </div>
-                </v-list>
-              </v-sheet>
-              <span class="text-caption text-medium-emphasis">
-                {{
-                  t("master.add.providerHint", {
-                    n: providerDevices[addCat]?.length ?? 0,
-                    category: addCat,
-                  })
-                }}
-              </span>
-            </div>
-
-            <v-alert
-              v-if="addCheck?.kind === 'new'"
-              type="info"
-              variant="tonal"
-              density="compact"
-              :title="t('master.checkNew.title')"
-            >
-              {{ t("master.checkNew.text") }}
-            </v-alert>
-            <v-alert
-              v-else-if="addCheck?.kind === 'reopen'"
-              type="warning"
-              variant="tonal"
-              density="compact"
-              :title="t('master.checkReopen.title')"
-            >
-              {{ t("master.checkReopen.text", { mId: addCheck.row.mId }) }}
-            </v-alert>
-            <v-alert
-              v-else-if="addCheck?.kind === 'exists'"
-              type="error"
-              variant="tonal"
-              density="compact"
-              :title="t('master.checkExists.title')"
-            >
-              {{ t("master.checkExists.text", { mId: addCheck.row.mId }) }}
-              <template #append>
-                <v-btn
-                  size="small"
-                  variant="outlined"
-                  @click="openUpdate(addCheck.row)"
-                  >{{ t("common.update") }}</v-btn
-                >
-              </template>
-            </v-alert>
-          </template>
-
-          <template v-if="panel === 'delete' && target">
-            <v-sheet border rounded="lg" class="pa-3 bg-surface-soft">
-              <div class="font-mono font-weight-medium">
-                {{ target.serialNo }}
-              </div>
-              <div class="text-body-2 text-medium-emphasis">
-                mId {{ target.mId }} · {{ target.plateNo }}
-                {{ target.provinceName }}
-              </div>
-            </v-sheet>
-          </template>
-          <!-- {{ target }} -->
-
-          <template v-if="view.showForm">
-            <div>
-              <div class="font-weight-bold">{{ t("master.form.title") }}</div>
-              <div class="text-caption text-medium-emphasis">
-                {{ view.formHint }}
-              </div>
-            </div>
-            <template v-if="panel === 'update' && target">
-              <v-text-field
-                v-model="form.serialNo"
-                :label="t('col.serial')"
-                class="font-mono required"
-                :color="serialChanged ? 'warning' : undefined"
-                :error-messages="
-                  serialTaken ? t('master.serialTaken') : undefined
-                "
-                hide-details="auto"
+              <IconButton
+                v-if="can('duplicate')"
+                icon="mdi-content-copy"
+                :label="`${t('common.duplicate')} ${item.serialNo}`"
+                :tip="t('common.duplicate')"
+                @click="openDuplicate(item)"
               />
-              <v-alert
-                v-if="serialChanged && !serialTaken"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                :title="t('master.serialChanged.title')"
-              >
-                {{
-                  t("master.serialChanged.text", { serial: target.serialNo })
-                }}
-              </v-alert>
+              <IconButton
+                v-if="can('delete')"
+                icon="mdi-delete-outline"
+                tone="danger"
+                :label="`${t('common.delete')} ${item.serialNo}`"
+                :tip="t('common.delete')"
+                @click="openDelete(item)"
+              />
             </template>
+            <BaseButton
+              v-else-if="can('update')"
+              variant="outline-primary"
+              size="sm"
+              icon="mdi-restore"
+              :aria-label="t('master.restore.aria', { serial: item.serialNo })"
+              @click="openRestore(item)"
+            >
+              {{ t("master.restore.title") }}
+            </BaseButton>
+          </div>
+        </template>
+      </DataTable>
+    </section>
+
+    <SideDrawer v-if="panel" :title="view.title" :subtitle="view.sub" @close="close">
+      <template v-if="panel === 'add'">
+        <!-- 1. Category -->
+        <div class="block">
+          <span id="master-step1" class="step-label">
+            <span class="step-num" aria-hidden="true">1</span>{{ t("master.add.pickCategory") }}
+            <span class="step-src">{{ t("master.add.categorySource") }}</span>
+          </span>
+          <div class="cat-grid" role="radiogroup" aria-labelledby="master-step1">
+            <button
+              v-for="c in master?.categories ?? []"
+              :key="c.categoryId"
+              type="button"
+              role="radio"
+              :aria-checked="addCat === c.categoryId"
+              :class="['cat-option', { 'cat-option--on': addCat === c.categoryId }]"
+              @click="pickCategory(c.categoryId)"
+            >
+              <span class="font-mono cat-option__id">{{ c.categoryId }}</span>
+              <span class="cat-option__name">
+                {{ c.categoryName }}
+                <template v-if="providerDevices[c.categoryId]">
+                  · {{ t("master.add.deviceCount", { n: providerDevices[c.categoryId].length }) }}
+                </template>
+                <v-progress-circular
+                  v-else-if="providerPending[c.categoryId]"
+                  indeterminate
+                  size="12"
+                  width="2"
+                  class="ms-1"
+                  :aria-label="t('master.add.loading')"
+                />
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Device from the provider -->
+        <div class="block">
+          <span id="master-step2" class="step-label">
+            <span class="step-num" aria-hidden="true">2</span>{{ t("master.add.pickDevice") }}
+            <span class="step-src">{{ t("master.add.deviceSource", { body: `{ categoryId: "${addCat}" }` }) }}</span>
+          </span>
+          <SearchInput
+            v-model="providerQuery"
+            :label="t('master.searchSerial')"
+            :placeholder="t('master.add.searchDevice')"
+            :disabled="providerLoading"
+          />
+          <v-alert v-if="providerErrors[addCat]" type="error" density="compact">
+            {{ providerErrors[addCat] }}
+          </v-alert>
+          <div v-if="providerLoading" class="option-list" aria-busy="true">
+            <v-progress-linear indeterminate color="primary" />
+            <div class="option-list__msg">{{ t("master.add.loading") }}</div>
+            <v-skeleton-loader v-for="i in 4" :key="i" type="list-item-two-line" />
+          </div>
+          <ul v-else class="option-list" role="listbox" aria-labelledby="master-step2">
+            <li
+              v-for="r in visibleProviderRows"
+              :key="r.device.serialNumber"
+              role="option"
+              :aria-selected="picked?.serialNumber === r.device.serialNumber"
+              :aria-disabled="r.tag === 'exists'"
+              :tabindex="r.tag === 'exists' ? -1 : 0"
+              :class="[
+                'option',
+                {
+                  'option--on': picked?.serialNumber === r.device.serialNumber,
+                  'option--off': r.tag === 'exists',
+                },
+              ]"
+              @click="pickDevice(r.device)"
+              @keydown.enter.prevent="pickDevice(r.device)"
+              @keydown.space.prevent="pickDevice(r.device)"
+            >
+              <span class="option__text">
+                <span class="font-mono option__serial">{{ r.device.serialNumber }}</span>
+                <span class="option__sub">{{ r.sub }}</span>
+              </span>
+              <StatusBadge :tone="TAG_TONE[r.tag]">{{ t(`master.add.tag.${r.tag}`) }}</StatusBadge>
+            </li>
+            <li v-if="!providerRows.length" class="option-list__msg">{{ t("master.add.noDevices") }}</li>
+            <li v-if="providerRows.length > providerLimit" class="option-list__more">
+              <v-btn variant="text" color="primary" size="small" @click="providerLimit += PROVIDER_PAGE">
+                {{ t("master.add.loadMore", { shown: visibleProviderRows.length, total: providerRows.length }) }}
+              </v-btn>
+            </li>
+          </ul>
+          <span class="hint">
+            {{ t("master.add.providerHint", { n: providerDevices[addCat]?.length ?? 0, category: addCat }) }}
+          </span>
+        </div>
+
+        <!-- Result of checking the picked box against master -->
+        <div v-if="addCheck" :class="['note', `note--${CHECK_TONE[addCheck.kind]}`]" role="status">
+          <span class="note__dot" aria-hidden="true" />
+          <div class="note__body">
+            <template v-if="addCheck.kind === 'new'">
+              <div class="note__title">{{ t("master.checkNew.title") }}</div>
+              <div class="note__text">{{ t("master.checkNew.text") }}</div>
+            </template>
+            <template v-else-if="addCheck.kind === 'reopen'">
+              <div class="note__title">{{ t("master.checkReopen.title") }}</div>
+              <div class="note__text">{{ t("master.checkReopen.text", { mId: addCheck.row.mId }) }}</div>
+            </template>
+            <template v-else>
+              <div class="note__title">{{ t("master.checkExists.title") }}</div>
+              <div class="note__text">{{ t("master.checkExists.text") }}</div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <template v-if="panel === 'delete' && target">
+        <div class="summary-box">
+          <div class="font-mono summary-box__serial">{{ target.serialNo }}</div>
+          <div class="summary-box__sub">mId {{ target.mId }} · {{ target.plateNo }} {{ target.provinceName }}</div>
+        </div>
+        <div v-if="deleteState === 'blocked'" class="warn-box" role="status">
+          <div class="warn-box__title">{{ t("master.delete.blockedTitle", { n: target.tmCount }) }}</div>
+          <i18n-t keypath="master.delete.blockedText" scope="global" tag="div">
+            <template #link>
+              <router-link :to="assignRoute" class="warn-box__link">Assign Destination</router-link>
+            </template>
+          </i18n-t>
+        </div>
+        <div v-else-if="deleteState === 'unknown'" class="warn-box" role="status">
+          {{ t("master.delete.unknown") }}
+        </div>
+        <div v-else class="plain-text">{{ t("master.delete.allowed") }}</div>
+      </template>
+
+      <template v-if="view.showForm">
+        <div class="form-head">
+          <span class="form-head__title">{{ t("master.form.title") }}</span>
+          <span class="hint">{{ view.formHint }}</span>
+        </div>
+        <template v-if="panel === 'update' && target">
+          <FormField :label="t('col.serial')" required>
             <v-text-field
-              v-else-if="panel === 'duplicate'"
               v-model="form.serialNo"
-              :label="t('master.duplicate.newSerial')"
-              class="font-mono required"
-              autofocus
-              :error-messages="
-                serialTaken ? t('master.serialTaken') : undefined
-              "
+              :class="['gw-field', 'font-mono', { 'field--changed': serialChanged }]"
+              density="compact"
+              :error-messages="serialTaken ? t('master.serialTaken') : undefined"
               hide-details="auto"
             />
-            <v-row dense>
-              <v-col cols="6">
-                <v-select
-                  v-model="form.categoryId"
-                  :items="master?.categories ?? []"
-                  item-title="categoryId"
-                  item-value="categoryId"
-                  :label="t('col.category')"
-                  class="required"
-                  :disabled="panel === 'add'"
-                  hide-details
-                  @update:model-value="form.GPSModelCode = null"
-                />
-              </v-col>
-              <v-col cols="6">
-                <v-select
-                  v-model="form.GPSModelCode"
-                  :items="gpsModels"
-                  item-title="gpsModelName"
-                  item-value="gpsModelCode"
-                  :label="t('col.gpsModel')"
-                  class="required"
-                  hide-details
-                />
-              </v-col>
-              <v-col cols="6">
-                <v-text-field
-                  v-model="form.plateNo"
-                  :label="t('master.form.plateNo')"
-                  :placeholder="t('master.form.platePlaceholder')"
-                  hide-details
-                />
-              </v-col>
-              <v-col cols="6">
-                <v-autocomplete
-                  v-model="form.provinceCode"
-                  :items="master?.provinces ?? []"
-                  item-title="provinceName"
-                  item-value="provinceId"
-                  :label="t('master.form.province')"
-                  class="required"
-                  hide-details
-                />
-              </v-col>
-              <template v-if="showAccountFields">
-                <v-col cols="6">
-                  <v-text-field
-                    v-model="form.accountId"
-                    label="accountID"
-                    hide-details
-                  />
-                </v-col>
-                <v-col cols="6">
-                  <v-text-field
-                    v-model="form.deviceId"
-                    label="deviceID"
-                    hide-details
-                  />
-                </v-col>
-              </template>
-              <v-col cols="12">
-                <v-text-field
-                  v-model="form.chassis"
-                  :label="t('master.form.chassis')"
-                  :placeholder="t('master.form.optional')"
-                  hide-details
-                />
-              </v-col>
-            </v-row>
-          </template>
-
-          <div v-if="view.steps.length">
-            <v-divider class="mb-3" />
-            <div class="font-weight-bold mb-2">
-              {{ t("master.stepsTitle") }}
+          </FormField>
+          <div v-if="serialChanged && !serialTaken" class="note note--warning" role="status">
+            <span class="note__dot" aria-hidden="true" />
+            <div class="note__body">
+              <div class="note__title">{{ t("master.serialChanged.title") }}</div>
+              <div class="note__text">{{ t("master.serialChanged.text", { serial: target.serialNo }) }}</div>
             </div>
-            <ol class="steps">
-              <li
-                v-for="([title, detail], i) in view.steps"
-                :key="i"
-                class="d-flex ga-2 align-start text-body-2"
-              >
-                <v-avatar
-                  size="22"
-                  color="primary"
-                  variant="tonal"
-                  class="text-caption font-weight-bold"
-                  >{{ i + 1 }}</v-avatar
-                >
-                <span>
-                  <span class="font-weight-bold">{{ title }}</span>
-                  <span class="text-medium-emphasis"> {{ detail }}</span>
-                </span>
-              </li>
-            </ol>
           </div>
-
-          <v-sheet
-            v-if="view.next"
-            border
-            rounded="lg"
-            class="next-step d-flex ga-2 pa-3 text-body-2"
-          >
-            <v-icon
-              icon="mdi-arrow-right"
-              color="primary"
-              size="18"
-              class="mt-1"
+        </template>
+        <FormField v-else-if="panel === 'duplicate'" :label="t('master.duplicate.newSerial')" required>
+          <v-text-field
+            v-model="form.serialNo"
+            class="gw-field font-mono"
+            density="compact"
+            autofocus
+            :error-messages="serialTaken ? t('master.serialTaken') : undefined"
+            hide-details="auto"
+          />
+        </FormField>
+        <div class="form-grid">
+          <FormField :label="t('col.category')" required>
+            <v-select
+              v-model="form.categoryId"
+              :items="master?.categories ?? []"
+              item-title="categoryId"
+              item-value="categoryId"
+              class="gw-field"
+              density="compact"
+              :disabled="panel === 'add'"
+              hide-details
+              @update:model-value="form.GPSModelCode = null"
             />
-            <span>
-              {{ view.next }}
-              <router-link :to="assignRoute" class="font-weight-bold">{{
-                t("master.goAssign")
-              }}</router-link>
-            </span>
-          </v-sheet>
+          </FormField>
+          <FormField :label="t('col.gpsModel')" required>
+            <v-select
+              v-model="form.GPSModelCode"
+              :items="gpsModels"
+              item-title="gpsModelName"
+              item-value="gpsModelCode"
+              class="gw-field"
+              density="compact"
+              hide-details
+            />
+          </FormField>
+          <FormField :label="t('master.form.plateNo')">
+            <v-text-field
+              v-model="form.plateNo"
+              :placeholder="t('master.form.platePlaceholder')"
+              class="gw-field"
+              density="compact"
+              hide-details
+            />
+          </FormField>
+          <FormField :label="t('master.form.province')" required>
+            <v-autocomplete
+              v-model="form.provinceCode"
+              :items="master?.provinces ?? []"
+              item-title="provinceName"
+              item-value="provinceId"
+              class="gw-field"
+              density="compact"
+              hide-details
+            />
+          </FormField>
+          <template v-if="showAccountFields">
+            <FormField label="accountID">
+              <v-text-field v-model="form.accountId" class="gw-field" density="compact" hide-details />
+            </FormField>
+            <FormField label="deviceID">
+              <v-text-field v-model="form.deviceId" class="gw-field" density="compact" hide-details />
+            </FormField>
+          </template>
+        </div>
+        <FormField :label="t('master.form.chassis')">
+          <v-text-field
+            v-model="form.chassis"
+            :placeholder="t('master.form.optional')"
+            class="gw-field"
+            density="compact"
+            hide-details
+          />
+        </FormField>
+      </template>
 
-          <div class="d-flex ga-2">
-            <v-btn
-              variant="outlined"
-              size="large"
-              class="flex-1-1"
-              @click="close"
-              >{{ t("common.cancel") }}</v-btn
-            >
-            <v-btn
-              :color="view.danger ? 'error' : 'primary'"
-              variant="flat"
-              size="large"
-              class="ok-btn"
-              :disabled="view.okDisabled"
-              :loading="saving"
-              @click="confirm"
-            >
-              {{ view.ok }}
-            </v-btn>
-          </div>
-        </v-card-text>
-      </v-card>
-    </v-col>
-  </v-row>
+      <div v-if="view.steps.length" class="steps">
+        <div class="steps__title">{{ t("master.stepsTitle") }}</div>
+        <ol class="steps__list">
+          <li v-for="([title, detail], i) in view.steps" :key="i" class="steps__item">
+            <span class="steps__num" aria-hidden="true">{{ i + 1 }}</span>
+            <span><span class="steps__name">{{ title }}</span> <span class="steps__detail">{{ detail }}</span></span>
+          </li>
+        </ol>
+      </div>
+
+      <div v-if="view.next" class="next-box">
+        <v-icon icon="mdi-arrow-right" size="18" class="next-box__icon" aria-hidden="true" />
+        <span>
+          {{ view.next }}
+          <router-link :to="assignRoute" class="next-box__link">{{ t("master.goAssign") }}</router-link>
+        </span>
+      </div>
+
+      <template #actions>
+        <BaseButton class="drawer-btn drawer-btn--cancel" @click="close">{{ t("common.cancel") }}</BaseButton>
+        <BaseButton
+          :variant="view.danger ? 'danger' : 'primary'"
+          class="drawer-btn drawer-btn--ok"
+          :disabled="view.okDisabled"
+          :loading="saving"
+          @click="confirm"
+        >
+          {{ view.ok }}
+        </BaseButton>
+      </template>
+    </SideDrawer>
+  </div>
 </template>
 
 <style scoped>
-/* Segmented status filter: grey track, selected option as a white pill */
-.steps {
-  list-style: none;
-  padding: 0;
-  margin: 0;
+/* List and side panel side by side; the panel wraps below on narrow screens */
+.master {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-5);
+  align-items: flex-start;
+}
+.master__list {
+  flex: 999 1 560px;
+  min-width: 0;
+  background: var(--gw-surface);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-card);
+  overflow: hidden;
+}
+.master__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px var(--gw-space-4);
+  border-bottom: 1px solid var(--gw-border);
+}
+.master__search {
+  flex: 1 1 260px;
+}
+.master__alerts {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--gw-space-2);
+  padding: var(--gw-space-3) var(--gw-space-4) 0;
 }
+.cell-sub {
+  display: block;
+  font-family: var(--gw-font-sans);
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.dest-link {
+  font-weight: 500;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--gw-space-1);
+}
+
+/* ---- Side panel ---- */
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
+}
+.step-label {
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
+  color: var(--gw-text);
+}
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  border-radius: var(--gw-radius-pill);
+  background: var(--gw-primary);
+  color: var(--gw-on-primary);
+  font-size: var(--gw-font-size-2xs);
+}
+.step-src {
+  font-weight: 400;
+  color: var(--gw-text-3);
+}
+.hint {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+
 .cat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--gw-space-2);
 }
-.cat-card--on {
-  border: 2px solid rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.04);
+.cat-option {
+  min-height: var(--gw-option-min-height);
+  padding: var(--gw-space-2) var(--gw-space-3);
+  border: 1px solid var(--gw-input-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface);
+  color: var(--gw-text);
+  font-size: var(--gw-font-size-sm);
+  text-align: left;
+  cursor: pointer;
 }
-.device-list {
+.cat-option--on {
+  border: 2px solid var(--gw-primary);
+  background: var(--gw-selected-row);
+}
+.cat-option:focus-visible,
+.option:focus-visible {
+  outline: 2px solid var(--gw-primary);
+  outline-offset: 2px;
+}
+.cat-option__id {
+  font-weight: 700;
+}
+.cat-option__name {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
+}
+
+.option-list {
   max-height: 236px;
+  margin: 0;
+  padding: 0;
   overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
 }
-.next-step {
-  border-style: dashed !important;
+.option-list__msg {
+  padding: var(--gw-space-3);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
 }
-.ok-btn {
+.option-list__more {
+  padding: var(--gw-space-2);
+  text-align: center;
+}
+.option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--gw-option-min-height);
+  padding: var(--gw-space-2) var(--gw-space-3);
+  border-bottom: 1px solid var(--gw-border-row);
+  background: var(--gw-surface);
+  cursor: pointer;
+}
+.option--on {
+  background: var(--gw-selected-row);
+  box-shadow: inset 3px 0 0 var(--gw-primary);
+}
+.option--off {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.option__text {
+  min-width: 0;
+}
+.option__serial {
+  display: block;
+  font-weight: 500;
+}
+.option__sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+
+/* Note with a colored dot (check result, Serial changed) */
+.note {
+  display: flex;
+  gap: var(--gw-space-3);
+  align-items: flex-start;
+  padding: var(--gw-space-3) 14px;
+  border-radius: var(--gw-radius-box);
+}
+.note__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 7px;
+  border-radius: var(--gw-radius-pill);
+}
+.note--primary {
+  background: var(--gw-primary-soft);
+}
+.note--primary .note__dot {
+  background: var(--gw-primary);
+}
+.note--warning {
+  background: var(--gw-badge-warning-bg);
+}
+.note--warning .note__dot {
+  background: var(--gw-warning-accent);
+}
+.note--danger {
+  background: var(--gw-danger-soft);
+}
+.note--danger .note__dot {
+  background: var(--gw-danger);
+}
+.note__title {
+  font-weight: 600;
+}
+.note__text {
+  font-size: var(--gw-font-size-sm);
+  color: var(--gw-text-2);
+}
+
+.summary-box {
+  padding: var(--gw-space-3) 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface-muted);
+}
+.summary-box__serial {
+  font-weight: 500;
+}
+.summary-box__sub {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.warn-box {
+  padding: var(--gw-space-3) 14px;
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-badge-warning-bg);
+  color: var(--gw-badge-warning-fg);
+  font-size: var(--gw-font-size-sm);
+}
+.warn-box__title {
+  font-weight: 600;
+}
+.warn-box__link {
+  color: inherit;
+  font-weight: 600;
+}
+.plain-text {
+  font-size: var(--gw-font-size-sm);
+}
+
+.form-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-1);
+}
+.form-head__title {
+  font-weight: 600;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gw-space-3);
+}
+/* Serial edited: thick amber border, as in the design */
+.field--changed :deep(.v-field__outline) {
+  --v-field-border-width: 2px;
+  color: var(--gw-warning-accent) !important;
+}
+
+.steps {
+  padding-top: 14px;
+  border-top: 1px solid var(--gw-border);
+}
+.steps__title {
+  margin-bottom: var(--gw-space-2);
+  font-weight: 600;
+}
+.steps__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps__item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: var(--gw-font-size-sm);
+}
+.steps__num {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--gw-radius-pill);
+  background: var(--gw-primary-soft);
+  color: var(--gw-primary);
+  font-size: var(--gw-font-size-2xs);
+  font-weight: 600;
+}
+.steps__name {
+  font-weight: 600;
+}
+.steps__detail {
+  color: var(--gw-text-2);
+}
+
+.next-box {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: var(--gw-space-3) 14px;
+  border: 1px dashed var(--gw-input-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-sm);
+}
+.next-box__icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gw-primary);
+}
+.next-box__link {
+  font-weight: 600;
+}
+
+.drawer-btn.gw-btn {
+  height: 46px !important;
+}
+.drawer-btn--cancel {
+  flex: 1 1 0;
+}
+.drawer-btn--ok {
   flex: 2 1 0;
+}
+
+@media (max-width: 480px) {
+  .form-grid,
+  .cat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

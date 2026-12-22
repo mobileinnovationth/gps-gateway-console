@@ -1,4 +1,5 @@
 import dayjs from "dayjs";
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
 
 /** One raw provider row (FEL or FEP); the response has no fixed schema */
 export type GpsItem = Record<string, unknown>;
@@ -15,15 +16,16 @@ export function num(v: unknown) {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Chip color for a type_data value: alarms red, idle / off amber, on green, card swipes blue */
-export function typeColor(type: string) {
+/** Badge tone for a type_data value: alarms / failed swipes red, idle / off amber, on green,
+ *  swipe out purple, other card swipes blue, the rest (location, tracking) grey */
+export function typeTone(type: string): BadgeTone {
   const t = type.toLowerCase();
-  if (/harsh|over_?speed|crash|alarm|sos|tow|jam/.test(t)) return "error";
+  if (/harsh|over_?speed|crash|alarm|sos|tow|jam|fail/.test(t)) return "danger";
   if (/idle|_off$|stop|low/.test(t)) return "warning";
   if (/_on$|start/.test(t)) return "success";
   if (/swipe_?out|card_?out/.test(t)) return "purple";
-  if (/swipe|card|driver/.test(t)) return "info";
-  return "grey";
+  if (/swipe|card|driver/.test(t)) return "primary";
+  return "neutral";
 }
 
 /** receiveTime − recordTime in seconds; null when either is missing */

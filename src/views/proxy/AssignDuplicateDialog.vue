@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { deviceApi, type DestinationInfoResponse, type DevicesResponse } from "@/api";
+import { deviceApi, type DestinationInfoResponse, type DevicesResponse, type RegistrationInfo } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseDialog from "@/components/ui/BaseDialog.vue";
+import FormField from "@/components/ui/FormField.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
 import type { RegisterRequest } from "./AssignRegisterDialog.vue";
-import { KIND_COLOR, supports, type Dest, type Kind } from "./assign";
+import { KIND_TONE, hasFormFields, loadRegisterInfo, registerBase, supports, type Dest } from "./assign";
 
-type StepKind = "removeApi" | "removeOnly" | "close" | "add" | "open";
+/** add: confirm in the register dialog · addAuto: no fields to fill, the system builds the data */
+type StepKind = "removeApi" | "removeOnly" | "close" | "add" | "addAuto" | "open";
 type StepStatus = "wait" | "done" | "fail" | "skip";
 interface Step {
   proxy: string;
@@ -28,6 +33,10 @@ const { t } = useI18n();
 const serial = ref("");
 const target = ref<DevicesResponse>();
 const lookupError = ref("");
+/** Destinations the new device already sends to; null while unknown */
+const targetSending = ref<number | null>(null);
+/** The old device's registration per destination; missing or null until loaded or when it failed */
+const regInfo = ref<Record<string, RegistrationInfo | null>>({});
 const picked = ref<Record<string, boolean>>({});
 const steps = ref<Step[] | null>(null);
 const running = ref(false);
@@ -38,18 +47,34 @@ watch(open, (o) => {
   if (!o) return;
   serial.value = lookupError.value = "";
   target.value = undefined;
+  targetSending.value = null;
   steps.value = null;
   picked.value = Object.fromEntries(props.dests.map((d) => [d.proxyCode, true]));
+  // Whether ADD needs the dialog depends on the fields the destination has
+  regInfo.value = {};
+  for (const d of props.dests.filter((x) => x.kind !== "none")) {
+    deviceApi
+      .registerInfo(props.device.mId, d.proxyCode)
+      .then((r) => (regInfo.value[d.proxyCode] = r))
+      .catch(() => (regInfo.value[d.proxyCode] = null));
+  }
 });
 
-function lookup() {
+async function lookup() {
   const s = serial.value.trim();
   target.value = undefined;
+  targetSending.value = null;
   lookupError.value = "";
   const d = props.devices.find((x) => x.serialNo === s && !x.deleted);
-  if (!d) lookupError.value = t("assign.notFound", { serial: s });
-  else if (d.mId === props.device.mId) lookupError.value = t("assign.dup.same");
-  else target.value = d;
+  if (!d) return (lookupError.value = t("assign.notFound", { serial: s }));
+  if (d.mId === props.device.mId) return (lookupError.value = t("assign.dup.same"));
+  target.value = d;
+  try {
+    const res = await deviceApi.destinationInfo(d.mId);
+    if (target.value === d) targetSending.value = (res.supported ?? []).filter((x) => x.sending).length;
+  } catch {
+    // The count is only shown for information
+  }
 }
 
 // Without a new device yet, assume every destination can move
@@ -58,21 +83,26 @@ const newSupports = (proxy: string) => {
   return !target.value || !p || supports(p, target.value.GPSModelCode);
 };
 
-const STEPS: Record<Kind, [StepKind, StepKind]> = {
-  api: ["removeApi", "add"],
-  reg: ["removeOnly", "add"],
-  none: ["close", "open"],
+// Until the registration is loaded, assume the dialog is needed
+const needsDialog = (proxy: string) => {
+  const r = regInfo.value[proxy];
+  return !r || hasFormFields(r);
 };
+
+function stepsOf(d: Dest): StepKind[] {
+  if (d.kind === "none") return ["close", "open"];
+  return [d.kind === "api" ? "removeApi" : "removeOnly", needsDialog(d.proxyCode) ? "add" : "addAuto"];
+}
 
 const rows = computed(() =>
   props.dests.map((d) => {
     const unsupported = !newSupports(d.proxyCode);
-    return { ...d, unsupported, on: !unsupported && !!picked.value[d.proxyCode], steps: STEPS[d.kind] };
+    return { ...d, unsupported, on: !unsupported && !!picked.value[d.proxyCode], steps: stepsOf(d) };
   }),
 );
 const toMove = computed(() => rows.value.filter((r) => r.on));
 const skipped = computed(() => rows.value.filter((r) => r.unsupported).length);
-const dialogs = computed(() => toMove.value.filter((r) => r.kind !== "none").length);
+const dialogs = computed(() => toMove.value.filter((r) => r.steps.includes("add")).length);
 
 async function exec(s: Step) {
   const oldId = props.device.mId;
@@ -88,6 +118,15 @@ async function exec(s: Step) {
         mId: s.kind === "close" ? oldId : newId,
         proxyCode: s.proxy,
         action: s.kind === "close" ? "CLOSE" : "OPEN",
+      });
+      return true;
+    case "addAuto":
+      // Same data as confirming the dialog unchanged: the new device's system data, filled from the old one
+      await deviceApi.destinationRegister({
+        mId: newId,
+        proxyCode: s.proxy,
+        action: "ADD",
+        form: registerBase(await loadRegisterInfo(newId, s.proxy, oldId)),
       });
       return true;
     case "add": {
@@ -151,14 +190,9 @@ const doneCount = computed(() => progress.value.filter((p) => p.done).length);
 const failCount = computed(() => progress.value.filter((p) => p.failed).length);
 const finished = computed(() => !running.value && !!steps.value?.every((s) => s.status !== "wait"));
 
-const BADGE_COLOR: Record<string, string | undefined> = { done: "success", fail: "error" };
+const BADGE_TONE: Record<string, BadgeTone> = { done: "success", fail: "danger", running: "neutral", wait: "neutral" };
 const MARK: Record<StepStatus, string> = { done: "✓ ", fail: "✕ ", skip: "– ", wait: "" };
-const STEP_COLOR: Record<StepStatus, string> = {
-  done: "text-success",
-  fail: "text-error",
-  skip: "text-medium-emphasis",
-  wait: "",
-};
+
 
 function finish() {
   emit("finished", target.value!.serialNo, doneCount.value);
@@ -167,155 +201,240 @@ function finish() {
 </script>
 
 <template>
-  <v-dialog :model-value="open && !asking" max-width="600" persistent scrollable>
-    <v-card>
-      <v-card-item class="border-b">
-        <v-card-title>{{ t("assign.dup.title") }}</v-card-title>
-        <v-card-subtitle class="text-wrap">
-          {{ t("assign.dup.sub", { serial: device.serialNo, mId: device.mId }) }}
-        </v-card-subtitle>
-        <template #append>
-          <v-btn
-            icon="mdi-close"
-            variant="tonal"
-            size="small"
-            :disabled="running"
-            :aria-label="t('common.close')"
-            @click="open = false"
+  <!-- Steps aside while a register popup for an ADD step is open, then comes back with the progress -->
+  <BaseDialog
+    :open="open && !asking"
+    :title="t('assign.dup.title')"
+    :subtitle="t('assign.dup.sub', { serial: device.serialNo, mId: device.mId })"
+    :close-disabled="running"
+    @close="open = false"
+  >
+    <!-- Select the new device and destinations -->
+    <template v-if="!steps">
+      <div class="lookup">
+        <FormField :label="t('assign.dup.newSerial')" class="lookup__field">
+          <v-text-field
+            v-model="serial"
+            class="gw-field font-mono"
+            density="compact"
+            :error-messages="lookupError"
+            hide-details="auto"
+            @keyup.enter="lookup"
           />
+        </FormField>
+        <BaseButton variant="outline-primary" class="lookup__btn" :disabled="!serial.trim()" @click="lookup">
+          {{ t("master.check") }}
+        </BaseButton>
+      </div>
+      <div v-if="target" class="found" role="status">
+        {{ t("assign.dup.found", { mId: target.mId, model: target.GPSModelName }) }}
+        <template v-if="targetSending !== null">
+          · {{ targetSending ? t("assign.dup.hasDests", { n: targetSending }) : t("assign.dup.noDests") }}
         </template>
-      </v-card-item>
+      </div>
 
-      <!-- Select the new device and destinations -->
-      <template v-if="!steps">
-        <v-card-text class="d-flex flex-column ga-3">
-          <div class="d-flex ga-2 align-start">
-            <v-text-field
-              v-model="serial"
-              :label="t('assign.dup.newSerial')"
-              class="font-mono"
-              density="comfortable"
-              :error-messages="lookupError"
-              @keyup.enter="lookup"
-            />
-            <v-btn variant="outlined" color="primary" height="48" :disabled="!serial.trim()" @click="lookup">
-              {{ t("master.check") }}
-            </v-btn>
-          </div>
-          <div v-if="target" class="text-body-2 text-success">
-            {{ t("assign.dup.found", { mId: target.mId, model: target.GPSModelName }) }}
-          </div>
-
-          <div class="text-body-2 font-weight-bold">{{ t("assign.dup.steps") }}</div>
-          <div class="d-flex flex-column ga-2">
-            <div v-for="r in rows" :key="r.proxyCode" :class="['dup-row', { 'dup-row--warn': r.unsupported }]">
-              <v-checkbox
-                :disabled="r.unsupported"
-                :model-value="r.on"
-                density="compact"
-                hide-details
-                @update:model-value="(v) => (picked[r.proxyCode] = !!v)"
-              >
-                <template #label>
-                  <span class="font-weight-bold flex-1-1">{{ r.proxyCode }}</span>
-                </template>
-              </v-checkbox>
-              <v-chip size="x-small" label variant="tonal" :color="KIND_COLOR[r.kind]" class="font-weight-bold">
-                {{ t(`assign.kind.${r.kind}`) }}
-              </v-chip>
-              <div v-if="r.unsupported" class="w-100 ps-8 text-body-2 text-warning">
-                {{ t("assign.dup.unsupported") }}
-              </div>
-              <ol v-if="r.on" class="w-100 ps-12 text-body-2 text-medium-emphasis">
-                <li v-for="k in r.steps" :key="k" :class="{ 'text-primary font-weight-bold': k === 'add' }">
-                  {{ t(`assign.dup.step.${k}`, { proxy: r.proxyCode }) }}
-                </li>
-              </ol>
-            </div>
-          </div>
-          <v-alert variant="tonal" density="compact" class="text-body-2">
-            {{ t("assign.dup.summary", { n: toMove.length, p: dialogs }) }}
-            <template v-if="skipped">{{ t("assign.dup.skipped", { n: skipped }) }}</template>
-            {{ t("assign.dup.summaryTail") }}
-          </v-alert>
-        </v-card-text>
-        <v-card-actions class="border-t pa-4 ga-2">
-          <v-btn variant="outlined" size="large" class="flex-1-1" @click="open = false">{{ t("common.cancel") }}</v-btn>
-          <v-btn
-            variant="flat"
+      <div class="sub-title">{{ t("assign.dup.steps") }}</div>
+      <div class="items">
+        <div v-for="r in rows" :key="r.proxyCode" :class="['item', { 'item--warn': r.unsupported }]">
+          <v-checkbox
+            :disabled="r.unsupported"
+            :model-value="r.on"
             color="primary"
-            size="large"
-            class="flex-2-1"
-            :disabled="!target || !toMove.length"
-            @click="start"
+            density="compact"
+            hide-details
+            class="item__check"
+            @update:model-value="(v) => (picked[r.proxyCode] = !!v)"
           >
-            {{ t("assign.dup.start") }}
-          </v-btn>
-        </v-card-actions>
-      </template>
+            <template #label>
+              <span class="item__label">
+                <span class="item__name">{{ r.proxyCode }}</span>
+                <StatusBadge :tone="KIND_TONE[r.kind]" shape="tag">{{ t(`assign.kind.${r.kind}`) }}</StatusBadge>
+              </span>
+            </template>
+          </v-checkbox>
+          <div v-if="r.unsupported" class="item__warn">{{ t("assign.dup.unsupported") }}</div>
+          <ol v-if="r.on" class="item__steps item__steps--plan">
+            <li v-for="k in r.steps" :key="k" :class="{ 'step--popup': k === 'add' }">
+              {{ t(`assign.dup.step.${k}`, { proxy: r.proxyCode }) }}
+            </li>
+          </ol>
+        </div>
+      </div>
+      <div class="info-box">
+        {{ t("assign.dup.summary", { n: toMove.length, p: dialogs }) }}
+        <template v-if="skipped">{{ t("assign.dup.skipped", { n: skipped }) }}</template>
+        {{ t("assign.dup.summaryTail") }}
+      </div>
+    </template>
 
-      <!-- Progress -->
-      <template v-else>
-        <v-card-text class="d-flex flex-column ga-3">
-          <div class="d-flex justify-space-between text-body-2">
-            <span class="font-weight-bold">{{ t("assign.dup.progress") }}</span>
-            <span class="text-medium-emphasis">
-              {{ t("assign.dup.progressText", { done: doneCount, total: progress.length }) }}
-              <template v-if="failCount">{{ t("assign.dup.failedCount", { n: failCount }) }}</template>
-            </span>
-          </div>
-          <div v-for="p in progress" :key="p.proxy" :class="['dup-row', { 'dup-row--error': p.failed && !running }]">
-            <div class="d-flex justify-space-between align-center w-100">
-              <span class="font-weight-bold">{{ p.proxy }}</span>
-              <v-chip size="small" variant="tonal" :color="BADGE_COLOR[p.badge]" class="font-weight-bold">
-                {{ t(`assign.dup.badge.${p.badge}`) }}
-              </v-chip>
-            </div>
-            <ol class="w-100 ps-5 text-body-2">
-              <li v-for="s in p.steps" :key="s.kind" :class="STEP_COLOR[s.status]">
-                {{ MARK[s.status] }}{{ t(`assign.dup.step.${s.kind}`, { proxy: p.proxy }) }}
-              </li>
-            </ol>
-            <div v-if="p.failed && !running" class="d-flex flex-wrap justify-space-between align-center ga-2 w-100 text-body-2 text-error">
-              <span>{{ p.oldClosed ? t("assign.dup.failClosed", { proxy: p.proxy }) : t("assign.dup.failOpen") }}</span>
-              <v-btn variant="outlined" color="error" size="small" @click="retry(p.proxy)">{{ t("assign.dup.retry") }}</v-btn>
-            </div>
-          </div>
-          <v-alert v-if="finished" :type="failCount ? 'error' : 'success'" variant="tonal" density="compact">
-            {{ failCount ? t("assign.dup.doneFail") : t("assign.dup.doneOk") }}
-          </v-alert>
-        </v-card-text>
-        <v-card-actions class="border-t pa-4">
-          <v-btn variant="flat" color="primary" size="large" block :disabled="!finished" @click="finish">
-            {{ t("common.close") }}
-          </v-btn>
-        </v-card-actions>
+    <!-- Progress -->
+    <template v-else>
+      <div class="progress-head">
+        <span class="progress-head__title">{{ t("assign.dup.progress") }}</span>
+        <span class="progress-head__text">
+          {{ t("assign.dup.progressText", { done: doneCount, total: progress.length }) }}
+          <template v-if="failCount">{{ t("assign.dup.failedCount", { n: failCount }) }}</template>
+        </span>
+      </div>
+      <div v-for="p in progress" :key="p.proxy" :class="['item', { 'item--error': p.failed && !running }]">
+        <div class="item__row">
+          <span class="item__name">{{ p.proxy }}</span>
+          <StatusBadge :tone="BADGE_TONE[p.badge]">{{ t(`assign.dup.badge.${p.badge}`) }}</StatusBadge>
+        </div>
+        <ol class="item__steps">
+          <li v-for="s in p.steps" :key="s.kind" :class="`step--${s.status}`">
+            {{ MARK[s.status] }}{{ t(`assign.dup.step.${s.kind}`, { proxy: p.proxy }) }}
+          </li>
+        </ol>
+        <div v-if="p.failed && !running" class="item__fail">
+          <span>{{ p.oldClosed ? t("assign.dup.failClosed", { proxy: p.proxy }) : t("assign.dup.failOpen") }}</span>
+          <BaseButton variant="outline-danger" size="xs" @click="retry(p.proxy)">{{ t("assign.dup.retry") }}</BaseButton>
+        </div>
+      </div>
+      <div v-if="finished" :class="['done-box', failCount ? 'done-box--fail' : 'done-box--ok']" role="status">
+        {{ failCount ? t("assign.dup.doneFail") : t("assign.dup.doneOk") }}
+      </div>
+    </template>
+
+    <template #actions>
+      <template v-if="!steps">
+        <BaseButton @click="open = false">{{ t("common.cancel") }}</BaseButton>
+        <BaseButton variant="primary" class="gw-dialog-btn--wide" :disabled="!target || !toMove.length" @click="start">
+          {{ t("assign.dup.start") }}
+        </BaseButton>
       </template>
-    </v-card>
-  </v-dialog>
+      <BaseButton v-else variant="primary" :disabled="!finished" @click="finish">{{ t("common.close") }}</BaseButton>
+    </template>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.dup-row {
+.lookup {
+  display: flex;
+  gap: var(--gw-space-2);
+  align-items: flex-start;
+}
+.lookup__field {
+  flex: 1 1 auto;
+}
+/* Level with the input under its label */
+.lookup__btn {
+  margin-top: 25px;
+}
+.found {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-badge-success-fg);
+}
+.sub-title {
+  font-size: var(--gw-font-size-sm);
+  font-weight: 600;
+}
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.item {
+  padding: var(--gw-space-2) var(--gw-space-3);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface);
+}
+.item--warn {
+  border-color: var(--gw-warning-border);
+  background: var(--gw-warning-surface);
+}
+.item--error {
+  border-color: var(--gw-danger-border-soft);
+}
+.item__check :deep(.v-label) {
+  flex: 1 1 auto;
+  opacity: 1;
+}
+.item__label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gw-space-2);
+  color: var(--gw-text);
+}
+.item__name {
+  font-weight: 600;
+}
+.item__warn {
+  padding-left: 30px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-badge-warning-fg);
+}
+.item__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
+.item__steps {
+  margin: var(--gw-space-1) 0 0;
+  padding-left: 20px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.item__steps--plan {
+  margin-bottom: 2px;
+  padding-left: 50px;
+}
+.step--popup {
+  font-weight: 600;
+  color: var(--gw-primary);
+}
+.step--done {
+  color: var(--gw-badge-success-fg);
+}
+.step--fail {
+  color: var(--gw-danger);
+}
+.step--skip {
+  color: var(--gw-text-3);
+}
+.item__fail {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
-  gap: 4px 8px;
-  padding: 6px 12px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
+  gap: var(--gw-space-2);
+  margin-top: 6px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-danger);
 }
-.dup-row--warn {
-  border-color: rgba(var(--v-theme-warning), 0.5);
-  background: rgba(var(--v-theme-warning), 0.05);
+.info-box {
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
 }
-.dup-row--error {
-  border-color: rgba(var(--v-theme-error), 0.5);
+.progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--gw-font-size-sm);
 }
-.dup-row ol {
-  margin: 0;
+.progress-head__title {
+  font-weight: 600;
 }
-.flex-2-1 {
-  flex: 2 1 0;
+.progress-head__text {
+  color: var(--gw-text-2);
+}
+.done-box {
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-sm);
+}
+.done-box--ok {
+  background: var(--gw-badge-success-bg);
+  color: var(--gw-badge-success-fg);
+}
+.done-box--fail {
+  background: var(--gw-danger-soft);
+  color: var(--gw-danger);
 }
 </style>

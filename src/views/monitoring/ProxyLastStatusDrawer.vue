@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useDisplay } from "vuetify";
 import {
   deviceApi,
   type DeviceTransMonitorResponse,
@@ -9,22 +8,27 @@ import {
   type ProxyLastState,
   type ProxyLastStatus,
 } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import DetailList from "@/components/ui/DetailList.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import SideSheet from "@/components/ui/SideSheet.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
 import { orDash } from "@/utils/format";
-import {
-  agoText,
-  dateTimeMs,
-  durationText,
-  PROXY_STATE_COLOR,
-  proxyLineState,
-  secondsSince,
-  timeMs,
-} from "./lastStatus";
+import { agoText, dateTimeMs, durationText, proxyLineState, secondsSince, timeMs } from "./lastStatus";
 
 type Row = ProxyLastStatus & {
   state: ProxyLastState;
   lag: number | null;
   isEvent: boolean;
+};
+
+const STATE_TONE: Record<ProxyLastState, BadgeTone> = {
+  SENT: "success",
+  PENDING: "warning",
+  LAG: "danger",
+  FAILED: "danger",
+  NEVER: "neutral",
 };
 
 const props = defineProps<{
@@ -39,9 +43,10 @@ const props = defineProps<{
 const open = defineModel<boolean>({ default: false });
 
 const { t } = useI18n();
-const { smAndDown } = useDisplay();
 const { loading, error, run } = useLoader();
 const info = ref<DeviceTransMonitorResponse>();
+/** The other lines of the shown device have been loaded at least once */
+const loaded = ref(false);
 
 // Other lines of the same device: POST /device/transmission/monitoring
 async function loadLines() {
@@ -51,12 +56,16 @@ async function loadLines() {
   // Ignore a late answer for a device that is no longer shown
   if (serial !== props.row?.serialNo) return;
   info.value = res?.devices?.find((d) => d.serialNo === serial);
+  if (res) loaded.value = true;
 }
 watch(
   () => [open.value, props.row?.serialNo, props.loadedAt],
   (now, before) => {
     // A different device: drop the old rows so they never show under the new one
-    if (now[1] !== before?.[1]) info.value = undefined;
+    if (now[1] !== before?.[1]) {
+      info.value = undefined;
+      loaded.value = false;
+    }
     loadLines();
   },
   { immediate: true },
@@ -85,11 +94,24 @@ const subtitle = computed(() => {
     .join(" · ");
 });
 
-const deviceRecordText = computed(() => {
+/** Latest data of the device (from the other-lines call): time + age */
+const deviceRecord = computed(() => {
   const at = info.value?.recordTime;
-  if (!at) return "-";
+  if (!at) return undefined;
   const sec = secondsSince(at, props.now);
-  return sec == null ? dateTimeMs(at) : `${dateTimeMs(at)} · ${agoText(sec)}`;
+  return { at: dateTimeMs(at), ago: sec == null ? "" : agoText(sec) };
+});
+const deviceRecordText = computed(() => {
+  const d = deviceRecord.value;
+  if (!d) return "-";
+  return d.ago ? `${d.at} · ${d.ago}` : d.at;
+});
+
+/** Text of the "never sent" note; the "no data at all" text only once the device lookup answered */
+const neverText = computed(() => {
+  const d = deviceRecord.value;
+  if (d) return t("proxyLastStatus.detail.neverDevice", { at: d.at, ago: d.ago });
+  return loaded.value ? t("proxyLastStatus.detail.neverNoData") : "";
 });
 
 const details = computed(() => {
@@ -98,27 +120,13 @@ const details = computed(() => {
   return [
     {
       label: t("proxyLastStatus.detail.line"),
-      value: r.typeLocation
-        ? `${r.proxyCode} #${r.tmId} (${r.typeLocation})`
-        : `${r.proxyCode} #${r.tmId}`,
+      value: r.typeLocation ? `${r.proxyCode} #${r.tmId} (${r.typeLocation})` : `${r.proxyCode} #${r.tmId}`,
     },
-    {
-      label: t("proxyLastStatus.detail.lineRecordTime"),
-      value: dateTimeMs(r.recordTime),
-      mono: true,
-    },
-    {
-      label: t("proxyLastStatus.detail.deviceRecordTime"),
-      value: deviceRecordText.value,
-      mono: true,
-    },
+    { label: t("proxyLastStatus.detail.lineRecordTime"), value: dateTimeMs(r.recordTime), mono: true },
+    { label: t("proxyLastStatus.detail.deviceRecordTime"), value: deviceRecordText.value, mono: true },
     { label: "lagSec", value: orDash(r.lagSec), mono: true },
     { label: "status", value: orDash(r.status), mono: true },
-    {
-      label: t("proxyLastStatus.detail.sentTime"),
-      value: dateTimeMs(r.sentTime),
-      mono: true,
-    },
+    { label: t("proxyLastStatus.detail.sentTime"), value: dateTimeMs(r.sentTime), mono: true },
     { label: "sentStatus", value: orDash(r.sentStatus), mono: true },
     { label: "derivedId", value: orDash(r.derivedId), mono: true },
     { label: "tlId", value: orDash(r.tlId), mono: true },
@@ -131,7 +139,7 @@ const details = computed(() => {
 /** sentMsgReply is usually JSON text; indent it when it parses */
 const reply = computed(() => {
   const v = props.row?.sentMsgReply;
-  if (!v?.trim()) return "-";
+  if (!v?.trim()) return "";
   try {
     return JSON.stringify(JSON.parse(v), null, 2);
   } catch {
@@ -141,113 +149,56 @@ const reply = computed(() => {
 </script>
 
 <template>
-  <v-navigation-drawer
-    v-model="open"
-    location="right"
-    temporary
-    :width="smAndDown ? 360 : 560"
-  >
+  <SideSheet v-model="open">
+    <template v-if="row" #title>
+      <span class="font-mono">{{ row.serialNo }}</span> →
+      <span class="font-mono">{{ row.proxyCode }} #{{ row.tmId }}</span>
+    </template>
+    <template v-if="row" #subtitle>
+      <StatusBadge v-if="row.categoryId" :tone="row.categoryId === 'FEL' ? 'primary' : 'purple'" class="font-mono">
+        {{ row.categoryId }}
+      </StatusBadge>
+      <span>{{ subtitle }}</span>
+    </template>
+
     <template v-if="row">
-      <div class="d-flex align-start ga-2 pa-4 pb-2">
-        <div class="flex-grow-1">
-          <div class="text-h6">
-            <span class="font-mono">{{ row.serialNo }}</span> →
-            <span class="font-mono">{{ row.proxyCode }} #{{ row.tmId }}</span>
-          </div>
-          <div class="d-flex flex-wrap align-center ga-2">
-            <v-chip
-              v-if="row.categoryId"
-              size="small"
-              variant="tonal"
-              color="primary"
-              class="font-weight-bold"
-            >
-              {{ row.categoryId }}
-            </v-chip>
-            <span class="text-body-2 text-medium-emphasis">{{ subtitle }}</span>
-          </div>
-          <div class="d-flex flex-wrap align-center ga-2 mt-3">
-            <v-chip
-              size="small"
-              variant="tonal"
-              :color="PROXY_STATE_COLOR[row.state]"
-              class="font-weight-bold"
-            >
-              {{ t(`proxyLastStatus.status.${row.state}`) }}
-            </v-chip>
-            <v-chip
-              v-if="row.isEvent"
-              size="small"
-              variant="tonal"
-            >
-              {{ t("proxyLastStatus.byEvent") }}
-            </v-chip>
-            <v-chip
-              v-else-if="row.lag"
-              size="small"
-              variant="tonal"
-              :color="row.state === 'LAG' ? 'error' : 'warning'"
-              class="font-weight-bold"
-            >
-              {{ durationText(row.lag) }}
-            </v-chip>
-            <v-chip v-else-if="row.lag === 0" size="small" variant="tonal">
-              {{ t("proxyLastStatus.noLag") }}
-            </v-chip>
-          </div>
-        </div>
-        <v-btn
-          icon="mdi-close"
-          variant="text"
-          size="small"
-          :aria-label="t('common.close')"
-          @click="open = false"
-        />
+      <div class="badges">
+        <StatusBadge :tone="STATE_TONE[row.state]">{{ t(`proxyLastStatus.status.${row.state}`) }}</StatusBadge>
+        <StatusBadge v-if="row.isEvent">{{ t("proxyLastStatus.byEvent") }}</StatusBadge>
+        <StatusBadge v-else-if="row.lag" :tone="row.state === 'LAG' ? 'danger' : 'warning'">
+          {{ durationText(row.lag) }}
+        </StatusBadge>
+        <StatusBadge v-else-if="row.lag === 0">{{ t("proxyLastStatus.noLag") }}</StatusBadge>
       </div>
 
-      <div class="pa-4 pt-2 d-flex flex-column ga-5">
-        <dl class="details">
-          <template v-for="d in details" :key="d.label">
-            <dt class="text-medium-emphasis">{{ d.label }}</dt>
-            <dd :class="{ 'font-mono': d.mono }">{{ d.value }}</dd>
-          </template>
-        </dl>
+      <NoticeBox v-if="row.state === 'NEVER'" tone="neutral" :title="t('proxyLastStatus.detail.neverTitle')" class="never">
+        <span v-if="neverText">{{ neverText }}</span>
+      </NoticeBox>
 
-        <section>
-          <div class="text-subtitle-2 font-weight-bold mb-2">
-            {{ t("proxyLastStatus.detail.reply") }}
-          </div>
-          <pre class="reply font-mono text-body-2 border rounded pa-3">{{
-            reply
-          }}</pre>
-        </section>
+      <DetailList :items="details" :label-width="150" />
 
-        <section>
-          <div class="d-flex align-center ga-2 mb-2">
-            <div class="text-subtitle-2 font-weight-bold">
-              {{ t("proxyLastStatus.detail.otherLines") }}
-            </div>
-            <v-spacer />
-            <v-btn
-              variant="outlined"
-              size="small"
-              :loading="loading"
-              @click="loadLines"
-            >
-              {{ t("lastStatus.reload") }}
-            </v-btn>
-          </div>
+      <section v-if="reply">
+        <div class="block-title">{{ t("proxyLastStatus.detail.reply") }}</div>
+        <pre class="reply font-mono">{{ reply }}</pre>
+      </section>
 
-          <v-alert
-            v-if="error"
-            type="error"
-            variant="tonal"
-            density="compact"
-            class="mb-2"
-            >{{ error }}</v-alert
-          >
+      <section class="lines" aria-labelledby="pl-lines-title">
+        <div class="lines__head">
+          <h3 id="pl-lines-title" class="lines__title">{{ t("proxyLastStatus.detail.otherLines") }}</h3>
+          <BaseButton size="xs" :loading="loading" @click="loadLines">
+            {{ t("proxyLastStatus.detail.reload") }}
+          </BaseButton>
+        </div>
 
-          <v-table density="compact" class="lines border rounded">
+        <div v-if="loading && !lines.length" class="lines__loading" role="status">
+          {{ t("proxyLastStatus.detail.loading") }}
+        </div>
+        <NoticeBox v-else-if="error" tone="danger" class="lines__error">
+          {{ t("proxyLastStatus.detail.loadError", { error }) }}
+        </NoticeBox>
+
+        <div v-if="lines.length || (!loading && !error)" class="lines__box">
+          <table class="lines__table">
             <thead>
               <tr>
                 <th>{{ t("proxyLastStatus.detail.destination") }}</th>
@@ -257,145 +208,174 @@ const reply = computed(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="loading && !lines.length">
-                <td colspan="4" class="text-center text-medium-emphasis">
-                  <v-progress-circular indeterminate size="20" />
-                </td>
+              <tr v-if="!lines.length">
+                <td colspan="4" class="lines__empty">{{ t("proxyLastStatus.detail.noLines") }}</td>
               </tr>
-              <tr v-else-if="!lines.length">
-                <td colspan="4" class="text-center text-medium-emphasis">
-                  {{ t("proxyLastStatus.detail.noLines") }}
-                </td>
-              </tr>
-              <tr
-                v-for="l in lines"
-                :key="`${l.proxyCode}-${l.tmId}`"
-                :class="{ current: l.current }"
-              >
-                <td class="text-no-wrap">
-                  <div class="font-mono">{{ l.proxyCode }} #{{ l.tmId }}</div>
-                  <div class="text-caption text-medium-emphasis">
-                    {{
-                      [
-                        l.typeLocation,
-                        l.current ? t("proxyLastStatus.detail.current") : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
-                    }}
-                  </div>
-                </td>
-                <td class="font-mono text-no-wrap">
-                  <div>{{ timeMs(l.sentTime) }}</div>
-                  <div
-                    v-if="l.sentAgo != null"
-                    class="text-caption text-medium-emphasis"
-                  >
-                    {{ agoText(l.sentAgo) }}
-                  </div>
-                </td>
-                <td>
-                  <span
-                    v-if="l.isEvent"
-                    class="text-body-2 text-medium-emphasis text-no-wrap"
-                  >
-                    {{ t("proxyLastStatus.byEvent") }}
+              <tr v-for="l in lines" :key="`${l.proxyCode}-${l.tmId}`" :class="{ 'is-current': l.current }">
+                <td class="nowrap">
+                  <span class="font-mono">{{ l.proxyCode }} #{{ l.tmId }}</span>
+                  <span class="cell-sub">
+                    {{ [l.typeLocation, l.current ? t("proxyLastStatus.detail.current") : ""].filter(Boolean).join(" · ") }}
                   </span>
-                  <v-chip
-                    v-else-if="l.lag"
-                    size="small"
-                    variant="tonal"
-                    :color="l.state === 'LAG' ? 'error' : 'warning'"
-                    class="font-weight-bold"
-                  >
+                </td>
+                <td class="nowrap font-mono">
+                  {{ timeMs(l.sentTime) }}
+                  <span v-if="l.sentAgo != null" class="cell-sub">{{ agoText(l.sentAgo) }}</span>
+                </td>
+                <td class="nowrap">
+                  <span v-if="l.isEvent" class="lag-note">{{ t("proxyLastStatus.byEvent") }}</span>
+                  <StatusBadge v-else-if="l.lag" :tone="l.state === 'LAG' ? 'danger' : 'warning'">
                     {{ durationText(l.lag) }}
-                  </v-chip>
-                  <span
-                    v-else-if="l.lag === 0"
-                    class="text-body-2 text-success text-no-wrap"
-                  >
-                    {{ t("proxyLastStatus.noLag") }}
-                  </span>
-                  <span v-else class="text-medium-emphasis">—</span>
+                  </StatusBadge>
+                  <span v-else-if="l.lag === 0" class="lag-note lag-note--ok">{{ t("proxyLastStatus.noLag") }}</span>
+                  <span v-else class="faint">—</span>
                 </td>
                 <td>
-                  <v-chip
-                    size="small"
-                    variant="tonal"
-                    :color="PROXY_STATE_COLOR[l.state]"
-                    class="text-no-wrap"
-                  >
-                    {{ t(`proxyLastStatus.status.${l.state}`) }}
-                  </v-chip>
-                  <div
-                    v-if="l.state === 'FAILED' && l.sentMsgReply"
-                    class="text-caption font-mono pre-wrap mt-1"
-                  >
+                  <StatusBadge :tone="STATE_TONE[l.state]">{{ t(`proxyLastStatus.status.${l.state}`) }}</StatusBadge>
+                  <div v-if="l.state === 'FAILED' && l.sentMsgReply" class="font-mono fail-reply">
                     {{ l.sentMsgReply }}
                   </div>
                 </td>
               </tr>
             </tbody>
-          </v-table>
-        </section>
-
-        <div class="d-flex flex-wrap ga-4 text-body-2">
-          <router-link
-            :to="{
-              name: 'proxy-history',
-              query: { mId: String(row.mId), tmId: String(row.tmId) },
-            }"
-            class="text-primary"
-          >
-            {{ t("proxyLastStatus.detail.toHistory") }} →
-          </router-link>
-          <router-link
-            :to="{
-              name: 'proxy-assign-destination',
-              query: { serial: row.serialNo },
-            }"
-            class="text-primary"
-          >
-            {{ t("proxyLastStatus.detail.toAssign") }} →
-          </router-link>
+          </table>
         </div>
+      </section>
 
-        <p class="text-caption text-medium-emphasis mb-0">
-          {{ t("proxyLastStatus.detail.footnote") }}
-        </p>
+      <div class="links">
+        <router-link :to="{ name: 'proxy-history', query: { mId: String(row.mId), tmId: String(row.tmId) } }">
+          {{ t("proxyLastStatus.detail.toHistory") }} →
+        </router-link>
+        <router-link :to="{ name: 'proxy-assign-destination', query: { serial: row.serialNo } }">
+          {{ t("proxyLastStatus.detail.toAssign") }} →
+        </router-link>
       </div>
+
+      <p class="gw-footnote">{{ t("proxyLastStatus.detail.footnote") }}</p>
     </template>
-  </v-navigation-drawer>
+  </SideSheet>
 </template>
 
 <style scoped>
-.details {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 24px;
-  margin: 0;
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-2);
 }
-.details dd {
-  margin: 0;
-  min-width: 0;
-  word-break: break-all;
+div.never {
+  color: var(--gw-text);
+  border-radius: var(--gw-radius-control);
+}
+.never span {
+  color: var(--gw-text-2);
+}
+.block-title {
+  margin-bottom: 6px;
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
 }
 .reply {
   margin: 0;
+  padding: var(--gw-space-3);
+  background: var(--gw-surface-muted);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-2xs);
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(var(--v-theme-on-surface), 0.03);
 }
-.pre-wrap {
-  white-space: pre-wrap;
-  word-break: break-all;
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
 }
-.lines td {
+.lines__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
+.lines__title {
+  margin: 0;
+  font-size: var(--gw-font-size-sm);
+  font-weight: 600;
+}
+.lines__loading {
+  padding: var(--gw-space-3);
+  border: 1px dashed var(--gw-input-border);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+.lines .lines__error {
+  padding: var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-xs);
+}
+.lines__box {
+  overflow-x: auto;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+}
+.lines__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--gw-font-size-xs);
+}
+.lines__table th {
+  padding: 10px var(--gw-space-3);
+  border-bottom: 1px solid var(--gw-border);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-2xs);
+  font-weight: 600;
+  color: var(--gw-text-3);
+  text-align: left;
+  white-space: nowrap;
+}
+.lines__table td {
+  padding: 10px var(--gw-space-3);
+  border-bottom: 1px solid var(--gw-border-row);
   vertical-align: top;
-  padding-top: 8px !important;
-  padding-bottom: 8px !important;
 }
-.lines .current td {
-  background: rgba(var(--v-theme-primary), 0.05);
+.lines__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.lines__table tr.is-current td {
+  background: var(--gw-selected-row);
+}
+.lines__empty {
+  text-align: center;
+  color: var(--gw-text-3);
+}
+.cell-sub {
+  display: block;
+  font-family: var(--gw-font-sans);
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.faint {
+  color: var(--gw-disabled);
+}
+.lag-note {
+  color: var(--gw-text-3);
+}
+.lag-note--ok {
+  color: var(--gw-badge-success-fg);
+}
+.fail-reply {
+  margin-top: var(--gw-space-1);
+  font-size: var(--gw-font-size-2xs);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  font-size: var(--gw-font-size-sm);
 }
 </style>

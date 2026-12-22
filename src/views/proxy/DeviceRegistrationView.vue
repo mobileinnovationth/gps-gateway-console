@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   deviceApi,
   type DeviceRegistrationPage,
   type DeviceRegistrationRow,
 } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import StatCard from "@/components/ui/StatCard.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import { downloadExcel, orDash } from "@/utils/format";
 import DeviceRegistrationDrawer from "./DeviceRegistrationDrawer.vue";
 import {
-  ACTION_COLOR,
+  ACTION_TONE,
   fetchAll,
   PAGE_SIZE,
   PAGE_SIZES,
@@ -55,6 +63,7 @@ const exportHeaders = [
 const { t } = useI18n();
 const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
+const heading = usePageHeading();
 
 const res = ref<DeviceRegistrationPage>();
 const byProxy = ref<{ proxyCode: string; count: number }[]>([]);
@@ -90,11 +99,11 @@ async function load() {
   if (r.byProxy) byProxy.value = r.byProxy;
 }
 
-/** New filters start again from page 1 */
+/** New filters start again from page 1 (changing the page loads through the watch below) */
 function apply() {
   search.value = (q.value ?? "").trim();
-  page.value = 1;
-  load();
+  if (page.value === 1) load();
+  else page.value = 1;
 }
 
 function pickProxy(code: string | null) {
@@ -104,14 +113,8 @@ function pickProxy(code: string | null) {
 
 onMounted(load);
 
-// Paging by the user (the table also emits on mount with the current values)
-function onOptions(o: { page: number; itemsPerPage: number }) {
-  if (o.page === page.value && o.itemsPerPage === pageSize.value) return;
-  // A new page size starts again from page 1
-  page.value = o.itemsPerPage === pageSize.value ? o.page : 1;
-  pageSize.value = o.itemsPerPage;
-  load();
-}
+// Paging by the user; a new page size comes with page 1 from the table
+watch([page, pageSize], load);
 
 const proxyItems = computed(() => [
   { title: t("devReg.allProxies"), value: null },
@@ -149,12 +152,9 @@ function openDetail(r: Row) {
   selected.value = r;
   drawer.value = true;
 }
-const rowProps = ({ item }: { item: Row }) => ({
-  class: {
-    "row--selected":
-      drawer.value && !!selected.value && rowKey(item) === rowKey(selected.value),
-  },
-});
+/** Key of the row open in the drawer, for the highlight */
+const selectedKey = computed(() => (drawer.value && selected.value ? rowKey(selected.value) : undefined));
+const tableHeaders = computed(() => headers.map((h) => ({ ...h, title: tr(h.title) })));
 
 const exporting = ref(false);
 
@@ -184,220 +184,183 @@ async function exportExcel() {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>
       {{ t("devReg.subtitle") }}
-      <router-link :to="{ name: 'proxy-device-registration-log' }">
-        {{ t("menu.proxy-device-registration-log") }}
-      </router-link>
-    </p>
+      <router-link :to="{ name: 'proxy-device-registration-log' }">{{ t("menu.proxy-device-registration-log") }}</router-link>
+    </template>
+  </PageHeader>
 
+  <div class="page-stack">
     <section class="stats" :aria-label="t('devReg.perProxy')">
-      <button
+      <StatCard
         v-for="c in cards"
         :key="c.code ?? 'all'"
-        type="button"
-        class="stat"
-        :class="{ 'stat--active': c.on }"
-        :aria-pressed="c.on"
+        :label="c.label"
+        :value="c.count"
+        :pressed="c.on"
         @click="pickProxy(c.code)"
-      >
-        <span class="text-body-2 text-medium-emphasis">{{ c.label }}</span>
-        <span
-          class="stat-num tabular"
-          :class="{ 'text-primary': c.on }"
-          >{{ c.count.toLocaleString() }}</span
-        >
-      </button>
+      />
     </section>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="end">
-          <v-col cols="12" sm="4" md="3" lg="2">
-            <div class="text-body-2 mb-1">{{ t("col.proxy") }}</div>
-            <v-select
-              :model-value="proxyCode"
-              :items="proxyItems"
-              density="compact"
-              hide-details
-              @update:model-value="pickProxy"
-            />
-          </v-col>
-          <v-col cols="12" sm>
-            <div class="text-body-2 mb-1">{{ t("common.search") }}</div>
-            <v-text-field
-              v-model="q"
-              :placeholder="t('devReg.searchPlaceholder')"
-              density="compact"
-              clearable
-              hide-details
-              @keyup.enter="apply"
-              @click:clear="
-                q = '';
-                apply();
-              "
-            />
-          </v-col>
-          <v-col cols="auto">
-            <v-btn
-              color="primary"
-              variant="flat"
-              height="40"
-              :loading="loading"
-              @click="apply"
-            >
-              {{ t("common.search") }}
-            </v-btn>
-          </v-col>
-          <v-col v-if="filtered" cols="auto">
-            <v-btn variant="outlined" height="40" @click="clearFilters">
-              {{ t("devReg.clearFilters") }}
-            </v-btn>
-          </v-col>
-        </v-row>
-      </v-card-text>
-    </v-card>
+    <BaseCard :label="t('common.filters')">
+      <div class="filters">
+        <FormField :label="t('col.proxy')" class="filters__proxy">
+          <v-select
+            :model-value="proxyCode"
+            :items="proxyItems"
+            class="gw-field"
+            density="compact"
+            hide-details
+            @update:model-value="pickProxy"
+          />
+        </FormField>
+        <FormField :label="t('common.search')" class="filters__search">
+          <v-text-field
+            v-model="q"
+            type="search"
+            :placeholder="t('devReg.searchPlaceholder')"
+            class="gw-field"
+            density="compact"
+            clearable
+            hide-details
+            @keyup.enter="apply"
+            @click:clear="
+              q = '';
+              apply();
+            "
+          />
+        </FormField>
+        <BaseButton variant="primary" :loading="loading" @click="apply">{{ t("common.search") }}</BaseButton>
+        <BaseButton v-if="filtered" @click="clearFilters">{{ t("devReg.clearFilters") }}</BaseButton>
+      </div>
+    </BaseCard>
 
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="text-body-2">
-          <b>{{ total.toLocaleString() }}</b>
-          {{ t("devReg.devices") }} ·
-          {{ proxyCode ?? t("devReg.allProxies") }}
-        </div>
-        <v-spacer />
-        <v-btn
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <span>
+          <strong>{{ total.toLocaleString() }}</strong> {{ t("devReg.devices") }}
+          <span class="muted">· {{ proxyCode ?? t("devReg.allProxies") }}</span>
+        </span>
+        <BaseButton
           v-if="can('export')"
-          variant="outlined"
-          prepend-icon="mdi-microsoft-excel"
+          size="xs"
+          icon="mdi-microsoft-excel"
           :disabled="!total"
           :loading="exporting"
           @click="exportExcel"
         >
-          {{ t("common.export") }}
-        </v-btn>
-      </v-card-text>
+          {{ t("common.exportExcel") }}
+        </BaseButton>
+      </template>
 
-      <v-card-text v-if="error" class="pt-0">
-        <v-alert type="error" variant="tonal" density="compact">{{
-          error
-        }}</v-alert>
-      </v-card-text>
+      <v-alert v-if="error" type="error" density="compact" class="ma-3">{{ error }}</v-alert>
 
-      <v-data-table-server
-        :page="page"
-        :items-per-page="pageSize"
-        :items-per-page-options="PAGE_SIZES"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+      <DataTable
+        v-model:page="page"
+        v-model:items-per-page="pageSize"
+        :headers="tableHeaders"
         :items="rows"
         :items-length="total"
-        :loading="loading"
-        :no-data-text="t('devReg.noData')"
         :item-value="rowKey"
-        :row-props="rowProps"
-        density="comfortable"
-        hover
-        @update:options="onOptions"
+        :selected="selectedKey"
+        :loading="loading"
+        :page-sizes="PAGE_SIZES"
+        :no-data-text="t('devReg.noData')"
+        :min-width="1000"
+        small-headers
       >
         <template #item.serialNo="{ item }">
-          <div class="font-mono text-no-wrap">{{ item.serialNo }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ orDash(item.plateNo) }} · mId {{ item.mId }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.serialNo }}</span>
+          <span class="cell-sub nowrap">{{ orDash(item.plateNo) }} · mId {{ item.mId }}</span>
         </template>
         <template #item.deviceId="{ item }">
-          <div class="font-mono text-no-wrap">{{ item.deviceId || "—" }}</div>
-          <div class="text-caption text-medium-emphasis font-mono text-no-wrap">
-            {{ orDash(item.imeiNo) }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.deviceId || "—" }}</span>
+          <span class="cell-sub font-mono nowrap">{{ orDash(item.imeiNo) }}</span>
         </template>
         <template #item.categoryId="{ value }">
-          <span class="font-mono">{{ orDash(value) }}</span>
+          <span class="font-mono mono-sm">{{ orDash(value) }}</span>
         </template>
         <template #item.proxyCode="{ value }">
-          <span class="font-mono font-weight-bold">{{ value }}</span>
+          <span class="font-mono proxy">{{ value }}</span>
         </template>
         <template #item.regRef="{ value }">
-          <div class="font-mono text-caption regref">{{ value || "—" }}</div>
+          <span class="font-mono regref">{{ value || "—" }}</span>
         </template>
         <template #item.lastAction="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="ACTION_COLOR[item.lastAction]"
-            class="font-weight-bold"
-          >
-            {{ item.lastAction }}
-          </v-chip>
+          <StatusBadge :tone="ACTION_TONE[(item as Row).lastAction]">{{ item.lastAction }}</StatusBadge>
         </template>
-        <template
-          v-for="k in ['registeredAt', 'updatedAt'] as const"
-          :key="k"
-          #[`item.${k}`]="{ item }"
-        >
-          <div class="text-no-wrap">{{ stamp(item[k]) }}</div>
-          <div class="text-caption text-medium-emphasis">
-            {{
-              orDash(k === "registeredAt" ? item.registeredBy : item.updatedBy)
-            }}
-          </div>
+        <template v-for="k in ['registeredAt', 'updatedAt'] as const" :key="k" #[`item.${k}`]="{ item }">
+          <span class="nowrap tabular">{{ stamp(item[k]) }}</span>
+          <span class="cell-sub">{{ orDash(k === "registeredAt" ? item.registeredBy : item.updatedBy) }}</span>
         </template>
         <template #item.view="{ item }">
-          <v-btn size="small" variant="outlined" @click="openDetail(item)">
+          <BaseButton size="xs" :aria-label="`${t('devReg.view')} ${item.proxyCode} ${item.serialNo}`" @click="openDetail(item)">
             {{ t("devReg.view") }}
-          </v-btn>
+          </BaseButton>
         </template>
-      </v-data-table-server>
-    </v-card>
+      </DataTable>
+    </BaseCard>
 
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("devReg.footnote") }}
-    </p>
+    <p class="footnote">{{ t("devReg.footnote") }}</p>
 
     <DeviceRegistrationDrawer v-model="drawer" :row="selected" />
   </div>
 </template>
 
 <style scoped>
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
+  gap: var(--gw-space-2);
 }
-.stat {
-  min-height: 64px;
-  padding: 10px 14px;
+.filters {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
-  border-radius: 10px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  background: rgb(var(--v-theme-surface));
-  color: inherit;
-  cursor: pointer;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  align-items: flex-end;
 }
-.stat:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 2px;
+.filters__proxy {
+  flex: 0 1 180px;
 }
-.stat--active {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.04);
+.filters__search {
+  flex: 1 1 320px;
 }
-.stat-num {
-  font-size: 22px;
-  font-weight: 700;
+.muted {
+  color: var(--gw-text-3);
 }
-:deep(.row--selected) {
-  background: rgba(var(--v-theme-primary), 0.06);
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
 }
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+.proxy {
+  font-weight: 700;
+}
 .regref {
-  max-width: 200px;
+  display: block;
+  max-width: 220px;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
   word-break: break-all;
+}
+.footnote {
+  margin: 0;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
 }
 </style>

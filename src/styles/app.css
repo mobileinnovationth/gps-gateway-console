@@ -1,29 +1,37 @@
-/* Global look from the Device Management design reference; colors live in plugins/vuetify.ts */
+/* Global look from the Device Management design reference; values come from tokens.css */
 
 /* Vuetify's typography classes set Roboto explicitly, so override them too */
 .v-application,
 .v-application [class*='text-'] {
-  font-family: 'IBM Plex Sans Thai', system-ui, sans-serif !important;
+  font-family: var(--gw-font-sans) !important;
+}
+.v-application {
+  font-size: var(--gw-font-size);
+  line-height: var(--gw-line-height);
 }
 
 .font-mono,
 .font-mono input {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace !important;
+  font-family: var(--gw-font-mono) !important;
 }
 
 .page-title {
+  margin: 0;
   font-size: 26px;
   font-weight: 700;
   line-height: 1.3;
 }
 
 a {
-  color: rgb(var(--v-theme-primary));
+  color: var(--gw-primary);
+}
+a:hover {
+  color: var(--gw-primary-hover);
 }
 
 /* Cards: 12px corners */
 .v-card.rounded-lg {
-  border-radius: 12px !important;
+  border-radius: var(--gw-radius-card) !important;
 }
 
 /* Buttons: no uppercase; neutral outlined buttons get the light input border */
@@ -79,6 +87,38 @@ a {
   font-weight: 600;
 }
 
+/* Inputs from the design: 44px high, 15px text. Add class="gw-field" with density="compact" */
+.gw-field .v-field {
+  font-size: var(--gw-font-size);
+}
+.gw-field .v-field__input {
+  min-height: var(--gw-control-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  align-items: center;
+}
+.gw-field .v-field__prepend-inner,
+.gw-field .v-field__append-inner,
+.gw-field .v-field__clearable {
+  align-items: center;
+  padding-top: 0;
+}
+/* 40px, 14px text: header controls next to a 40px button (e.g. the auto refresh select) */
+.gw-field--sm .v-field {
+  font-size: var(--gw-font-size-sm);
+}
+.gw-field--sm .v-field__input {
+  min-height: var(--gw-icon-button);
+}
+
+/* Grey note under a section, e.g. which API a page calls and how values are worked out */
+.gw-footnote {
+  margin: 0;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+  overflow-wrap: anywhere;
+}
+
 /* Required fields: add class="required" to a Vuetify input to get a red * after its label */
 .v-input.required .v-label::after {
   content: " *";
@@ -96,12 +136,12 @@ a {
   height: auto !important;
   padding: 4px;
   gap: 4px;
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface-soft));
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface-soft);
 }
 .segmented .v-btn {
   height: 32px !important;
-  border-radius: 8px !important;
+  border-radius: var(--gw-radius-control) !important;
   font-weight: 400;
   text-transform: none;
 }
@@ -112,13 +152,11 @@ a {
 }
 /* Delayed table rows: same fills as the Excel export (DELAY_FILL in
    views/monitoring/dlt.ts); a tinted theme color in dark mode instead */
-.v-theme--light .row--delay-caution > td { background: #FFF9C4; }
-.v-theme--light .row--delay-warning > td { background: #FFE0B2; }
-.v-theme--light .row--delay-error > td { background: #FFCDD2; }
+.row--delay-caution > td { background: var(--gw-delay-caution); }
+.row--delay-warning > td { background: var(--gw-delay-warning); }
+.row--delay-error > td { background: var(--gw-delay-error); }
 /* Dark: deep row fill + bright left stripe; .delay-text marks the delay value/chip */
-.v-theme--dark .row--delay-caution > td { background: #3A3410; color: #E8E8E8; }
-.v-theme--dark .row--delay-warning > td { background: #3D2410; color: #E8E8E8; }
-.v-theme--dark .row--delay-error > td { background: #3D1416; color: #E8E8E8; }
+.v-theme--dark [class*="row--delay-"] > td { color: #E8E8E8; }
 .v-theme--dark .row--delay-caution > td:first-child { box-shadow: inset 4px 0 0 #FFEB3B; }
 .v-theme--dark .row--delay-warning > td:first-child { box-shadow: inset 4px 0 0 #FF8F00; }
 .v-theme--dark .row--delay-error > td:first-child { box-shadow: inset 4px 0 0 #EF5350; }
@@ -129,4 +167,10 @@ a {
 /* Vuetify's VBtnToggle overlay selector outranks a plain override */
 .segmented .v-btn--active .v-btn__overlay {
   opacity: 0 !important;
+}
+
+/* Behind dialogs: the design's dark blue-grey dim instead of Vuetify's black */
+.v-overlay__scrim {
+  background: var(--gw-overlay) !important;
+  opacity: 1 !important;
 }

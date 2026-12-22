@@ -2,8 +2,10 @@
 import dayjs from "dayjs";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { useDisplay } from "vuetify";
 import type { DLTHistoryResponse } from "@/api";
+import DetailList from "@/components/ui/DetailList.vue";
+import SideSheet from "@/components/ui/SideSheet.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { orDash } from "@/utils/format";
 import { dateTimeMs } from "./lastStatus";
 import { DLT_STATUS, dltStatus } from "./dlt";
@@ -12,11 +14,10 @@ const props = defineProps<{ row?: DLTHistoryResponse }>();
 const open = defineModel<boolean>({ default: false });
 
 const { t } = useI18n();
-const { smAndDown } = useDisplay();
 
 const status = computed(() => dltStatus(props.row?.sentStatus));
 
-/** Status chip: "Sent · 2026-11-11 10:50:35.391" */
+/** Status badge: "Sent · 2026-11-11 10:50:35.391" */
 const statusText = computed(() => {
   const r = props.row;
   if (!r) return "";
@@ -69,6 +70,7 @@ const join = (...v: unknown[]) => v.map((x) => orDash(x)).join(" / ");
 const details = computed(() => {
   const r = props.row;
   if (!r) return [];
+  // Monospace values, except license and speed (as in the design)
   return [
     { label: t("dltHistory.detail.sentTime"), value: dateTimeMs(r.sentTime) },
     { label: "sentStatus", value: orDash(r.sentStatus) },
@@ -80,7 +82,7 @@ const details = computed(() => {
     { label: "typeLocation", value: orDash(r.typeLocation) },
     { label: "unitId", value: orDash(r.unitId) },
     { label: "driverId", value: orDash(r.driverId) },
-    { label: "license", value: orDash(r.license), plain: true },
+    { label: "license", value: orDash(r.license), mono: false },
     {
       label: "lat, lon, alt",
       value: [r.lat, r.lon, r.alt].map((x) => orDash(x)).join(", "),
@@ -88,7 +90,7 @@ const details = computed(() => {
     {
       label: "speed / maxSpeed",
       value: `${join(r.speed, r.maxSpeed)} km/h`,
-      plain: true,
+      mono: false,
     },
     { label: "course", value: orDash(r.course) },
     { label: "engine / fix", value: join(r.engineStatus, r.fix) },
@@ -109,72 +111,39 @@ const details = computed(() => {
     { label: "jammer", value: orDash(r.jammer) },
     { label: "tmId / proxy", value: join(r.tmId, r.proxyCode) },
     { label: "createdAt", value: dateTimeMs(r.createdAt) },
-  ];
+  ].map((d) => ({ mono: true, ...d }));
 });
 </script>
 
+
 <template>
-  <v-navigation-drawer
-    v-model="open"
-    location="right"
-    temporary
-    :width="smAndDown ? 360 : 560"
-  >
+  <SideSheet v-model="open">
+    <template v-if="row" #title>{{ dateTimeMs(row.recordTime) }}</template>
+    <template v-if="row" #subtitle>{{ subtitle }}</template>
+
     <template v-if="row">
-      <div class="d-flex align-start ga-2 pa-4 pb-2">
-        <div class="flex-grow-1">
-          <div class="text-h6">{{ dateTimeMs(row.recordTime) }}</div>
-          <div class="text-body-2 text-medium-emphasis">{{ subtitle }}</div>
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="DLT_STATUS[status].color"
-            class="font-weight-bold mt-3"
-          >
-            {{ statusText }}
-          </v-chip>
-        </div>
-        <v-btn
-          icon="mdi-close"
-          variant="text"
-          size="small"
-          :aria-label="t('common.close')"
-          @click="open = false"
-        />
+      <div class="status">
+        <StatusBadge :tone="DLT_STATUS[status]">{{ statusText }}</StatusBadge>
       </div>
-
-      <div class="pa-4 pt-2 d-flex flex-column ga-5">
-        <dl class="details">
-          <template v-for="d in details" :key="d.label">
-            <dt class="text-medium-emphasis">{{ d.label }}</dt>
-            <dd :class="{ 'font-mono': !d.plain }">{{ d.value }}</dd>
-          </template>
-        </dl>
-
-        <a
-          v-if="hasPosition"
-          :href="mapsUrl"
-          target="_blank"
-          rel="noopener"
-          class="text-primary text-body-2"
-        >
-          {{ t("dltHistory.detail.openMap") }} ↗
-        </a>
-      </div>
+      <DetailList :items="details" :label-width="150" class="details" />
+      <a v-if="hasPosition" :href="mapsUrl" target="_blank" rel="noopener" class="map-link">
+        {{ t("dltHistory.detail.openMap") }} ↗
+      </a>
     </template>
-  </v-navigation-drawer>
+  </SideSheet>
 </template>
 
 <style scoped>
-.details {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 24px;
-  margin: 0;
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-2);
 }
-.details dd {
-  margin: 0;
-  min-width: 0;
-  word-break: break-all;
+/* Monospace values are 13px in the design */
+.details :deep(dd.font-mono) {
+  font-size: var(--gw-font-size-xs);
+}
+.map-link {
+  font-size: var(--gw-font-size-sm);
 }
 </style>

@@ -13,7 +13,15 @@ import {
   type RegistrationResult,
 } from "@/api";
 import DateRangeFields from "@/components/DateRangeFields.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import {
@@ -25,12 +33,13 @@ import {
 } from "@/utils/format";
 import RegistrationLogDrawer from "./RegistrationLogDrawer.vue";
 import {
-  ACTION_COLOR,
+  ACTION_TONE,
   datePart,
   fetchAll,
   PAGE_SIZE,
   PAGE_SIZES,
-  RESULT_COLOR,
+  RESULT_TONE,
+  shortMessage,
   stamp,
   timePart,
 } from "./registration";
@@ -81,6 +90,7 @@ const { t } = useI18n();
 const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 const route = useRoute();
+const heading = usePageHeading();
 
 const info = ref<RegistrationLogInfo>();
 const res = ref<RegistrationLogPage>();
@@ -159,7 +169,6 @@ async function load() {
       pageSize: pageSize.value,
     }),
   );
-  console.log("load", r);
   if (r) res.value = r;
 }
 
@@ -179,18 +188,13 @@ function search() {
     result: result.value === "ALL" ? undefined : result.value,
     search: (q.value ?? "").trim() || undefined,
   };
-  page.value = 1;
-  load();
+  // Changing the page loads through the watch below
+  if (page.value === 1) load();
+  else page.value = 1;
 }
 
-// Paging by the user; nothing is loaded before the first search
-function onOptions(o: { page: number; itemsPerPage: number }) {
-  if (o.page === page.value && o.itemsPerPage === pageSize.value) return;
-  // A new page size starts again from page 1
-  page.value = o.itemsPerPage === pageSize.value ? o.page : 1;
-  pageSize.value = o.itemsPerPage;
-  load();
-}
+// Paging by the user (a new page size comes with page 1); nothing loads before the first search
+watch([page, pageSize], load);
 
 // Filter options have their own loader so they don't clear a search's error / spinner
 const infoLoader = useLoader();
@@ -232,11 +236,25 @@ function openDetail(r: Row) {
   selected.value = r;
   drawer.value = true;
 }
-const rowProps = ({ item }: { item: Row }) => ({
-  class: {
-    "row--selected": drawer.value && item.logId === selected.value?.logId,
-  },
-});
+const selectedId = computed(() => (drawer.value ? selected.value?.logId : undefined));
+const tableHeaders = computed(() => headers.map((h) => ({ ...h, title: tr(h.title) })));
+
+// Segmented filters
+const quickOptions = computed(() => [
+  { value: "today" as Quick, label: t("devRegLog.today") },
+  { value: "7d" as Quick, label: t("devRegLog.days", { n: 7 }) },
+  { value: "31d" as Quick, label: t("devRegLog.days", { n: MAX_DAYS }) },
+  { value: "custom" as Quick, label: t("devRegLog.custom") },
+]);
+const quickModel = computed({ get: () => quick.value, set: setQuick });
+const actionOptions = computed(() => [
+  { value: "ALL" as const, label: t("master.filter.all") },
+  ...actions.value.map((a) => ({ value: a, label: a })),
+]);
+const resultOptions = computed(() => [
+  { value: "ALL" as const, label: t("master.filter.all") },
+  ...results.value.map((r) => ({ value: r, label: r })),
+]);
 
 const exporting = ref(false);
 
@@ -263,259 +281,224 @@ async function exportExcel() {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("devRegLog.subtitle") }}</p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("devRegLog.subtitle") }}</template>
+  </PageHeader>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="start">
-          <DateRangeFields
-            v-model:from="from"
-            v-model:to="to"
-            :max-hours="MAX_HOURS"
-          />
-          <v-col cols="12" md="auto">
-            <v-btn-toggle
-              :model-value="quick"
-              mandatory
-              class="segmented"
-              :aria-label="t('devRegLog.quick')"
-              @update:model-value="setQuick"
-            >
-              <v-btn value="today" variant="text">{{
-                t("devRegLog.today")
-              }}</v-btn>
-              <v-btn value="7d" variant="text">{{
-                t("devRegLog.days", { n: 7 })
-              }}</v-btn>
-              <v-btn value="31d" variant="text">{{
-                t("devRegLog.days", { n: MAX_DAYS })
-              }}</v-btn>
-              <v-btn value="custom" variant="text">{{
-                t("devRegLog.custom")
-              }}</v-btn>
-            </v-btn-toggle>
-          </v-col>
-        </v-row>
+  <div class="page-stack">
+    <BaseCard :label="t('common.filters')">
+      <div class="filter-card">
+        <div class="dates">
+          <DateRangeFields v-model:from="from" v-model:to="to" :max-hours="MAX_HOURS" stacked />
+          <FormField :label="t('devRegLog.quick')" class="seg-field" group>
+            <SegmentedFilter v-model="quickModel" :options="quickOptions" :label="t('devRegLog.quick')" />
+          </FormField>
+        </div>
 
-        <v-row dense align="end" class="mt-1">
-          <v-col cols="12" sm="6" md="3">
-            <div class="text-body-2 mb-1">{{ t("devReg.col.device") }}</div>
-            <v-autocomplete
-              v-model="mId"
-              :items="deviceItems"
-              density="compact"
-              variant="outlined"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="12" sm="6" md="2">
-            <div class="text-body-2 mb-1">{{ t("col.proxy") }}</div>
-            <v-select
-              v-model="proxyCode"
-              :items="proxyItems"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="12" sm="auto">
-            <div class="text-body-2 mb-1">Action</div>
-            <v-btn-toggle
-              v-model="action"
-              mandatory
-              class="segmented"
-              aria-label="Action"
-            >
-              <v-btn value="ALL" variant="text">{{
-                t("master.filter.all")
-              }}</v-btn>
-              <v-btn v-for="a in actions" :key="a" :value="a" variant="text">{{
-                a
-              }}</v-btn>
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" sm="auto">
-            <div class="text-body-2 mb-1">{{ t("devRegLog.col.result") }}</div>
-            <v-btn-toggle
-              v-model="result"
-              mandatory
-              class="segmented"
-              :aria-label="t('devRegLog.col.result')"
-            >
-              <v-btn value="ALL" variant="text">{{
-                t("master.filter.all")
-              }}</v-btn>
-              <v-btn v-for="r in results" :key="r" :value="r" variant="text">{{
-                r
-              }}</v-btn>
-            </v-btn-toggle>
-          </v-col>
-        </v-row>
-
-        <v-row dense align="end" class="mt-1">
-          <v-col>
-            <div class="text-body-2 mb-1">{{ t("common.search") }}</div>
+        <div class="filters">
+          <FormField :label="t('devReg.col.device')" class="filters__device">
+            <v-autocomplete v-model="mId" :items="deviceItems" class="gw-field" density="compact" hide-details />
+          </FormField>
+          <FormField :label="t('col.proxy')" class="filters__proxy">
+            <v-select v-model="proxyCode" :items="proxyItems" class="gw-field" density="compact" hide-details />
+          </FormField>
+          <FormField label="Action" class="seg-field" group>
+            <SegmentedFilter v-model="action" :options="actionOptions" label="Action" />
+          </FormField>
+          <FormField :label="t('devRegLog.col.result')" class="seg-field" group>
+            <SegmentedFilter v-model="result" :options="resultOptions" :label="t('devRegLog.col.result')" />
+          </FormField>
+          <FormField :label="t('common.search')" class="filters__search">
             <v-text-field
               v-model="q"
+              type="search"
               :placeholder="t('devRegLog.searchPlaceholder')"
+              class="gw-field"
               density="compact"
               clearable
               hide-details
               @keyup.enter="search"
             />
-          </v-col>
-          <v-col cols="auto">
-            <v-btn
-              color="primary"
-              variant="flat"
-              height="40"
-              :loading="loading"
-              :disabled="!valid"
-              @click="search"
-            >
-              {{ t("common.search") }}
-            </v-btn>
-          </v-col>
-        </v-row>
-        <div v-if="tooLong" class="text-caption text-error mt-2" role="alert">
-          {{ t("devRegLog.rangeTooLong", { days: MAX_DAYS }) }}
+          </FormField>
+          <BaseButton variant="primary" :loading="loading" :disabled="!valid" @click="search">
+            {{ t("common.search") }}
+          </BaseButton>
         </div>
-      </v-card-text>
-    </v-card>
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div v-if="res" class="text-body-2">
-          <b>{{ total.toLocaleString() }}</b>
-          {{ t("devRegLog.records") }}
-          <span v-if="pageCounts" class="text-medium-emphasis">
-            ·
-            {{
-              t("devRegLog.pageCounts", {
-                success: pageCounts.success,
-                failed: pageCounts.failed,
-              })
-            }}
+        <div v-if="tooLong" class="range-error" role="alert">{{ t("devRegLog.rangeTooLong", { days: MAX_DAYS }) }}</div>
+
+        <p class="footnote">{{ t("devRegLog.footnote", { days: MAX_DAYS }) }}</p>
+      </div>
+    </BaseCard>
+
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <span v-if="res">
+          <strong>{{ total.toLocaleString() }}</strong> {{ t("devRegLog.records") }}
+          <span v-if="pageCounts" class="muted">
+            · {{ t("devRegLog.pageCounts", { success: pageCounts.success, failed: pageCounts.failed }) }}
           </span>
-        </div>
-        <div v-else class="text-body-2 text-medium-emphasis">
-          {{ t("devRegLog.notSearched") }}
-        </div>
-        <v-spacer />
-        <v-btn
+        </span>
+        <span v-else class="muted">{{ t("devRegLog.notSearchedShort") }}</span>
+        <BaseButton
           v-if="can('export')"
-          variant="outlined"
-          prepend-icon="mdi-microsoft-excel"
+          size="xs"
+          icon="mdi-microsoft-excel"
           :disabled="!total"
           :loading="exporting"
           @click="exportExcel"
         >
-          {{ t("common.export") }}
-        </v-btn>
-      </v-card-text>
+          {{ t("common.exportExcel") }}
+        </BaseButton>
+      </template>
 
-      <v-card-text v-if="error || infoLoader.error.value" class="pt-0">
-        <v-alert
-          v-if="infoLoader.error.value"
-          type="warning"
-          variant="tonal"
-          density="compact"
-          class="mb-2"
-          >{{
-            t("devRegLog.infoError", { error: infoLoader.error.value })
-          }}</v-alert
-        >
-        <v-alert v-if="error" type="error" variant="tonal" density="compact">{{
-          error
-        }}</v-alert>
-      </v-card-text>
+      <div v-if="error || infoLoader.error.value" class="alerts">
+        <v-alert v-if="infoLoader.error.value" type="warning" density="compact">
+          {{ t("devRegLog.infoError", { error: infoLoader.error.value }) }}
+        </v-alert>
+        <v-alert v-if="error" type="error" density="compact">{{ error }}</v-alert>
+      </div>
 
-      <v-data-table-server
-        :page="page"
-        :items-per-page="pageSize"
-        :items-per-page-options="PAGE_SIZES"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+      <DataTable
+        v-model:page="page"
+        v-model:items-per-page="pageSize"
+        :headers="tableHeaders"
         :items="rows"
         :items-length="total"
-        :loading="loading"
-        :no-data-text="res ? t('devRegLog.noData') : t('devRegLog.notSearched')"
         item-value="logId"
-        :row-props="rowProps"
-        density="comfortable"
-        hover
-        @update:options="onOptions"
+        :selected="selectedId"
+        :loading="loading"
+        :page-sizes="PAGE_SIZES"
+        :no-data-text="res ? t('devRegLog.noData') : t('devRegLog.notSearched')"
+        :min-width="1000"
+        small-headers
       >
+        <template v-if="!res" #footer-info>{{ t("devRegLog.notSearchedShort") }}</template>
         <template #item.createdAt="{ value }">
-          <div class="text-no-wrap">{{ datePart(value) || "-" }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ timePart(value) }}
-          </div>
+          <span class="nowrap tabular">{{ datePart(value) || "-" }}</span>
+          <span class="cell-sub nowrap tabular">{{ timePart(value) }}</span>
         </template>
         <template #item.serialNo="{ item }">
-          <div class="font-mono text-no-wrap">{{ item.serialNo }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ orDash(item.plateNo) }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.serialNo }}</span>
+          <span class="cell-sub nowrap">{{ orDash(item.plateNo) }}</span>
         </template>
         <template #item.proxyCode="{ value }">
-          <span class="font-mono font-weight-bold">{{ value }}</span>
+          <span class="font-mono proxy">{{ value }}</span>
         </template>
         <template #item.action="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="ACTION_COLOR[item.action]"
-            class="font-weight-bold"
-          >
-            {{ item.action }}
-          </v-chip>
+          <StatusBadge :tone="ACTION_TONE[(item as Row).action]">{{ item.action }}</StatusBadge>
         </template>
         <template #item.result="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="RESULT_COLOR[item.result]"
-            class="font-weight-bold"
-          >
-            {{ item.result }}
-          </v-chip>
+          <StatusBadge :tone="RESULT_TONE[(item as Row).result]">{{ item.result }}</StatusBadge>
         </template>
         <template #item.httpStatus="{ value }">
-          <span class="font-mono">{{ value ?? "-" }}</span>
+          <span class="font-mono mono-sm muted-2">{{ value ?? "-" }}</span>
         </template>
         <template #item.errorMessage="{ item }">
-          <div
-            class="message text-body-2"
-            :class="{ 'text-error': item.result === 'FAILED' }"
-          >
-            {{ orDash(item.errorMessage) }}
-          </div>
+          <span :class="['message', { 'message--failed': item.result === 'FAILED' }]">{{ shortMessage(item) }}</span>
         </template>
-        <template #item.createdBy="{ value }">{{ orDash(value) }}</template>
+        <template #item.createdBy="{ value }">
+          <span class="nowrap muted-2">{{ orDash(value) }}</span>
+        </template>
         <template #item.view="{ item }">
-          <v-btn size="small" variant="outlined" @click="openDetail(item)">
+          <BaseButton size="xs" :aria-label="`${t('devReg.view')} logId ${item.logId}`" @click="openDetail(item)">
             {{ t("devReg.view") }}
-          </v-btn>
+          </BaseButton>
         </template>
-      </v-data-table-server>
-    </v-card>
-
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("devRegLog.footnote", { days: MAX_DAYS }) }}
-    </p>
+      </DataTable>
+    </BaseCard>
 
     <RegistrationLogDrawer v-model="drawer" :row="selected" />
   </div>
 </template>
 
 <style scoped>
-:deep(.row--selected) {
-  background: rgba(var(--v-theme-primary), 0.06);
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.filter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--gw-space-3);
+}
+.dates :deep(.gw-date-range__field) {
+  flex: 1 1 220px;
+  max-width: 280px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  align-items: flex-end;
+}
+.filters__device {
+  flex: 1 1 260px;
+}
+.filters__proxy {
+  flex: 0 1 180px;
+}
+.filters__search {
+  flex: 1 1 280px;
+}
+.seg-field {
+  flex: none;
+}
+.range-error {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-danger);
+}
+.footnote {
+  margin: 0;
+  padding-top: var(--gw-space-3);
+  border-top: 1px solid var(--gw-border-row);
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
+  padding: var(--gw-space-3) var(--gw-space-4) 0;
+}
+.muted {
+  color: var(--gw-text-3);
+}
+.muted-2 {
+  color: var(--gw-text-2);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.proxy {
+  font-weight: 700;
 }
 .message {
+  display: block;
   min-width: 220px;
-  max-width: 420px;
+  max-width: 380px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
   word-break: break-word;
 }
-
-/* Segmented toggle: grey track, selected option as a white pill (same as MasterView) */
+.message--failed {
+  color: var(--gw-danger);
+}
 </style>

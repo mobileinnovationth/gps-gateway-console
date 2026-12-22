@@ -63,19 +63,82 @@ const CATEGORIES = [
   { categoryId: "FEP", categoryName: "Fleet Pro", config: { chunk_size: 300, limit_location: 800, maxback: 3, safety_time: 30 }, updatedAt: "2026-11-15 14:30:00" },
 ];
 const MODELS = [
-  { categoryId: "FEL", gpsDltModelId: "DLT-T1", gpsModelCode: 101, gpsModelName: "Tracker T1" },
-  { categoryId: "FEL", gpsDltModelId: "DLT-T2", gpsModelCode: 102, gpsModelName: "Tracker T2" },
-  { categoryId: "FEP", gpsDltModelId: "DLT-P9", gpsModelCode: 201, gpsModelName: "Pro P9" },
+  { categoryId: "FEL", gpsDltModelId: "DLT-HERO4G", gpsModelCode: 101, gpsModelName: "FE-HERO(4G)" },
+  { categoryId: "FEL", gpsDltModelId: "DLT-LITE", gpsModelCode: 102, gpsModelName: "FE-LITE" },
+  { categoryId: "FEL", gpsDltModelId: "DLT-PRO", gpsModelCode: 103, gpsModelName: "FE-PRO" },
+  { categoryId: "FEP", gpsDltModelId: "DLT-X1", gpsModelCode: 201, gpsModelName: "FP-X1" },
 ];
-const PROXIES = ["DLT", "PROXY_A", "PROXY_B", "PROXY_C"];
-const LINES = [
-  { tmId: 1, proxyCode: "DLT", tmType: "location", name: "DLT Location" },
-  { tmId: 2, proxyCode: "PROXY_A", tmType: "location", name: "Proxy A Location" },
-  { tmId: 3, proxyCode: "PROXY_A", tmType: "event", name: "Proxy A Event" },
-  { tmId: 4, proxyCode: "PROXY_B", tmType: "location", name: "Proxy B Location" },
-  { tmId: 5, proxyCode: "PROXY_C", tmType: "send_card", name: "Proxy C Card" },
+/**
+ * The destinations, as on the Assign Destination screen.
+ * kind: api = register + remove API · reg = register, REMOVE only stops sending · none = OPEN / CLOSE.
+ * models: GPS model codes in ProxyDeviceType; left out = every model.
+ */
+const PROXY_DEFS: { proxyCode: string; kind: "api" | "reg" | "none"; lines: string[]; models?: number[] }[] = [
+  { proxyCode: "ACC", kind: "none", lines: ["location"] },
+  { proxyCode: "CP", kind: "none", lines: ["location"] },
+  { proxyCode: "DIW", kind: "none", lines: ["location"] },
+  { proxyCode: "DLT", kind: "none", lines: ["location"] },
+  { proxyCode: "DTC", kind: "none", lines: ["gps-realtime", "gps-realtime-event"] },
+  { proxyCode: "IEAT", kind: "api", lines: ["location"] },
+  { proxyCode: "ILMS", kind: "api", lines: ["location"], models: [102, 103] },
+  { proxyCode: "LCC", kind: "reg", lines: ["location"] },
+  { proxyCode: "NOSTRA", kind: "reg", lines: ["location"] },
+  { proxyCode: "NYT", kind: "none", lines: ["location"] },
+  { proxyCode: "SCCC", kind: "reg", lines: ["location"] },
+  // Not FE-PRO, so Duplicate to the new box 1572 skips it
+  { proxyCode: "SCGJWD", kind: "none", lines: ["location", "event", "telematics"], models: [101, 102, 201] },
+  { proxyCode: "TDEM", kind: "none", lines: ["location"] },
+  { proxyCode: "TDG", kind: "reg", lines: ["location"] },
+  { proxyCode: "TTT", kind: "none", lines: ["location"], models: [201] },
 ];
-const REGISTER_PROXIES = new Set(["PROXY_B", "PROXY_C"]);
+const PROXIES = PROXY_DEFS.map((p) => p.proxyCode);
+const LINES = PROXY_DEFS.flatMap((p) => p.lines.map((tmType) => ({ proxyCode: p.proxyCode, tmType, name: `${p.proxyCode} ${tmType}` }))).map(
+  (l, i) => ({ tmId: i + 1, ...l }),
+);
+const REGISTER_PROXIES = new Set(PROXY_DEFS.filter((p) => p.kind !== "none").map((p) => p.proxyCode));
+const proxyDef = (proxyCode: string) => PROXY_DEFS.find((p) => p.proxyCode === proxyCode);
+const proxyModels = (proxyCode: string) => {
+  const codes = proxyDef(proxyCode)?.models;
+  return MODELS.filter((m) => !codes || codes.includes(m.gpsModelCode));
+};
+/** Register form defaults from the destination config; null = no fields, the system builds all the data */
+const REGISTER_DEFAULTS: Record<string, Record<string, string> | null> = {
+  IEAT: { vehicle_type: "HINO", vehicle_register_type: "2110", card_reader: "1" },
+  ILMS: { vehicle_type: "HINO", vehicle_register_type: "", card_reader: "1" },
+  LCC: {
+    gps_phone: "0944571485", carrier_name: "บริษัท โมบายอินโนเวชัน จำกัด",
+    gps_have_mic: "Y", mileage: "0", speed_limit: "0", fuel_tank_size: "0",
+  },
+  NOSTRA: null,
+  SCCC: null,
+  TDG: {
+    device_phone_no: "0617129530", company_name: "บริษัท เพื่อนเพชร จำกัด", fleet_name: "MAKRO", vehicle_type_of_law: "1",
+    is_mic: "Y", is_temp: "N", mileage: "0", speed_limit: "0", fuel_tank_size: "0",
+  },
+};
+const REGISTER_REQUIRED: Record<string, string[]> = {
+  ILMS: ["vehicle_type"],
+  LCC: ["gps_phone", "carrier_name"],
+  TDG: ["device_phone_no", "company_name"],
+};
+/** What the system builds from master for each destination, as in the design's register dialogs */
+function registerSystem(proxyCode: string, d: { serialNo: string; plateNo: string; provinceCode: number; provinceShortName: string; chassis: string; categoryId: string; deviceId: string }) {
+  const unitId = `015001900000${d.serialNo}`;
+  const digits = d.plateNo.replace(/\D/g, "");
+  const province = String(100 + d.provinceCode);
+  const boxId = `${d.categoryId}${d.deviceId}`;
+  return ({
+    IEAT: { unit_id: unitId, vender_id: "0015", vehicle_id: digits, vehicle_chassis_no: d.chassis, province_code: province },
+    ILMS: { unit_id: unitId, vendor_id: "15", vehicle_id: `0${digits}`, vehicle_chassis_no: d.chassis, province_code: province },
+    LCC: { gps_vendor_code: "28", vehicle_plate: `${d.plateNo}/${d.provinceShortName}`, chassis_no: d.chassis, box_id: boxId, gps_imei: d.serialNo },
+    NOSTRA: { vender_id: "15", unit_id: unitId, vehicle_id: digits, province_code: province },
+    SCCC: { vender_id: "1", unit_id: d.serialNo, vehicle_id: `${d.provinceShortName}${digits}` },
+    TDG: {
+      unit_id: boxId, licenseplate: `${d.plateNo}|${d.provinceShortName}`, license_province: province, chassis: d.chassis,
+      imei: d.serialNo, vehicle_name: d.serialNo, vn_no: d.serialNo, gps_vendor_id: "109",
+    },
+  } as Record<string, Record<string, string>>)[proxyCode] ?? null;
+}
 const DRIVERS = [
   { driver_title: "นาย", driver_first_name: "สมชาย", driver_surname: "ใจดี", driver_personal_card_id: "3100700123456" },
   { driver_title: "นาง", driver_first_name: "สมหญิง", driver_surname: "รักงาน", driver_personal_card_id: "3101200654321" },
@@ -106,13 +169,90 @@ const devices = Array.from({ length: 40 }, (_, i) => {
     updatedAt: fmt(now().subtract(int(0, 30), "day")),
   };
 });
+// The boxes from the Assign Destination design: 1520 sends to 6 destinations, 1572 is the new box for Duplicate
+// Added after the random devices so the seeded data above stays the same
+PROVINCES.push(
+  { provinceId: 21, provinceName: "ระยอง", provinceShortName: "รย" },
+  { provinceId: 13, provinceName: "ปทุมธานี", provinceShortName: "ปท" },
+);
+type ShowcaseExtra = Partial<{ plateNo: string; provinceId: number; chassis: string; accountId: string; deleted: boolean }>;
+const showcase = (mId: number, serialNo: string, deviceId: string, model: (typeof MODELS)[number], x: ShowcaseExtra = {}) => {
+  const prov = PROVINCES.find((p) => p.provinceId === (x.provinceId ?? 20))!;
+  const fep = model.categoryId === "FEP";
+  return {
+    GPSModelCode: model.gpsModelCode,
+    GPSModelName: model.gpsModelName,
+    accountId: fep ? "" : (x.accountId ?? "ACC100"),
+    categoryId: model.categoryId,
+    chassis: x.chassis ?? "MRHGM6640LP012345",
+    createdAt: fmt(now().subtract(200, "day")),
+    deleted: x.deleted ?? false,
+    deviceId: fep ? "" : deviceId,
+    gpsDltModelId: model.gpsDltModelId,
+    imeiNo: serialNo,
+    mId,
+    plateNo: x.plateNo ?? "70-1234",
+    provinceCode: prov.provinceId,
+    provinceName: prov.provinceName,
+    provinceShortName: prov.provinceShortName,
+    serialNo,
+    updatedAt: fmt(now().subtract(2, "day")),
+  };
+};
+// The boxes from the Assign Destination design: 1520 sends to 6 destinations, 1572 is the new box for Duplicate.
+// The rest are the Master design's rows (Main.dc.html).
+devices.push(
+  showcase(1520, "860123456789012", "30530364", MODELS[0]),
+  showcase(1572, "860999888777666", "30530999", MODELS[2]),
+  showcase(1521, "860123456789013", "truck02", MODELS[1], { plateNo: "71-5521", provinceId: 21, chassis: "" }),
+  showcase(1534, "3510084471", "", MODELS[3], { plateNo: "82-0917", provinceId: 10, chassis: "" }),
+  showcase(1560, "860999888777000", "truck09", MODELS[0], { plateNo: "70-4521", chassis: "" }),
+  showcase(1488, "860123456780001", "truck00", MODELS[0], { plateNo: "70-1100", chassis: "", deleted: true }),
+  showcase(1551, "3510084490", "", MODELS[3], { plateNo: "83-4410", provinceId: 13, chassis: "" }),
+);
+const SHOWCASE_SENDS: Record<number, string[]> = {
+  1520: ["ACC", "DTC", "IEAT", "LCC", "NOSTRA", "SCGJWD"],
+  1572: [],
+  1521: ["ACC", "DTC"],
+  1534: ["SCGJWD", "TTT"],
+  1560: [],
+  1551: ["SCGJWD", "TTT"],
+};
+/** Boxes the providers have that master doesn't yet (Master › Add shows them as ใหม่) */
+const PROVIDER_ONLY: Record<string, { serialNumber: string; accountID?: string; deviceID?: string; dltPlateNo?: string; chassisNo?: string }[]> = {
+  FEL: [
+    { serialNumber: "860555444333222", accountID: "mi", deviceID: "truck07", dltPlateNo: "71-2288", chassisNo: "MRHGM6640LP099881" },
+    { serialNumber: "860777000111222", accountID: "mi", deviceID: "truck08", dltPlateNo: "", chassisNo: "" },
+  ],
+  FEP: [{ serialNumber: "3510084512" }, { serialNumber: "3510084533" }],
+};
 const live = () => devices.filter((d) => !d.deleted);
 const proxyList = () =>
   live().map((d) => ({ categoryId: d.categoryId, gpsModelName: d.GPSModelName, mId: d.mId, plateNo: d.plateNo, serialNo: d.serialNo }));
 const CUSTOMERS = ["บริษัท ขนส่งดี จำกัด", "หจก. รถทัวร์สยาม", "บริษัท โลจิสติกส์ไทย จำกัด"];
 const customer = (mId: number) => CUSTOMERS[mId % CUSTOMERS.length];
-/** Device × line sending, fixed per device */
-const sends = live().flatMap((d) => LINES.filter((l) => (d.mId + l.tmId) % 3 !== 0).map((l) => ({ d, l })));
+/** Device × line sending, fixed per device at start; assign / register change it */
+const sends = live().flatMap((d) =>
+  LINES.filter((l) =>
+    SHOWCASE_SENDS[d.mId]
+      ? SHOWCASE_SENDS[d.mId].includes(l.proxyCode)
+      : (d.mId * 7 + l.tmId) % 4 === 0 && proxyModels(l.proxyCode).some((m) => m.gpsModelCode === d.GPSModelCode),
+  ).map((l) => ({ d, l })),
+);
+/** Number of destinations (proxies) each device sends to */
+function destinationCounts() {
+  const by: Record<number, Set<string>> = {};
+  for (const { d, l } of sends) (by[d.mId] ??= new Set()).add(l.proxyCode);
+  return Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.size]));
+}
+function setSending(mId: number, proxyCode: string, on: boolean) {
+  const d = devices.find((x) => x.mId === mId);
+  if (!d) return;
+  for (let i = sends.length - 1; i >= 0; i--) {
+    if (sends[i].d.mId === mId && sends[i].l.proxyCode === proxyCode) sends.splice(i, 1);
+  }
+  if (on) LINES.filter((l) => l.proxyCode === proxyCode).forEach((l) => sends.push({ d, l }));
+}
 const destinations = LINES.map((l) => ({
   lastsentAt: fmt(now().subtract(int(0, 40), "minute")),
   name: l.name,
@@ -491,11 +631,11 @@ function destinationInfo(mId: number) {
     const sending = lines.some((l) => l.sending);
     const requireRegister = REGISTER_PROXIES.has(proxyCode);
     const registered = requireRegister && registrations.some((r) => r.mId === mId && r.proxyCode === proxyCode);
-    const ok = !(proxyCode === "PROXY_C" && d.categoryId === "FEP");
+    const models = proxyModels(proxyCode);
     return {
       proxyCode,
-      supported: ok,
-      supportedModels: ok ? [] : ["Tracker T1", "Tracker T2"],
+      supported: models.some((m) => m.gpsModelCode === d.GPSModelCode),
+      supportedModels: models.map((m) => m.gpsModelName),
       sending,
       partial: sending && !lines.every((l) => l.sending),
       lines,
@@ -516,29 +656,55 @@ function destinationInfo(mId: number) {
   });
 }
 
+const registration = (
+  d: (typeof devices)[number],
+  proxyCode: string,
+  payload: Record<string, unknown>,
+  lastAction: string,
+  at: Dayjs,
+  updatedAt = at,
+) => ({
+  mId: d.mId,
+  serialNo: d.serialNo,
+  plateNo: d.plateNo || null,
+  deviceId: d.deviceId,
+  imeiNo: d.imeiNo,
+  categoryId: d.categoryId,
+  proxyCode,
+  regRef: `REF-${d.mId}`,
+  lastAction,
+  payload,
+  response: { status: "ok", ref: `REF-${d.mId}` },
+  registeredAt: fmt(at),
+  registeredBy: "somchai",
+  updatedAt: fmt(updatedAt),
+  updatedBy: "somying",
+});
+const REG_CODES = [...REGISTER_PROXIES];
 const registrations = live()
+  .filter((d) => !SHOWCASE_SENDS[d.mId])
   .slice(0, 18)
   .map((d, i) => {
-    const proxyCode = i % 2 ? "PROXY_B" : "PROXY_C";
     const at = now().subtract(int(1, 60), "day");
-    return {
-      mId: d.mId,
-      serialNo: d.serialNo,
-      plateNo: d.plateNo || null,
-      deviceId: d.deviceId,
-      imeiNo: d.imeiNo,
-      categoryId: d.categoryId,
-      proxyCode,
-      regRef: `REF-${d.mId}`,
-      lastAction: i % 3 ? "ADD" : "UPDATE",
-      payload: { serialNo: d.serialNo, plateNo: d.plateNo, province: d.provinceName, vehicleType: "รถบรรทุก" },
-      response: { status: "ok", ref: `REF-${d.mId}` },
-      registeredAt: fmt(at),
-      registeredBy: "somchai",
-      updatedAt: fmt(at.add(int(0, 10), "day")),
-      updatedBy: "somying",
-    };
+    const payload = { serialNo: d.serialNo, plateNo: d.plateNo, province: d.provinceName, vehicleType: "รถบรรทุก" };
+    return registration(d, REG_CODES[i % REG_CODES.length], payload, i % 3 ? "ADD" : "UPDATE", at, at.add(int(0, 10), "day"));
   });
+{
+  // What box 1520 registered, as in the design's register dialogs
+  const d = devices.find((x) => x.mId === 1520)!;
+  const unitId = `015001900000${d.serialNo}`;
+  const at = now().subtract(30, "day");
+  registrations.push(
+    registration(d, "IEAT", {
+      unit_id: unitId, vender_id: "0015", vehicle_id: "701234", vehicle_chassis_no: d.chassis, province_code: "120",
+    }, "ADD", at),
+    registration(d, "LCC", {
+      gps_vendor_code: "28", vehicle_plate: "70-1234/ชบ", chassis_no: d.chassis, box_id: `FEL${d.deviceId}`, gps_imei: d.serialNo,
+      gps_phone: "0944571485", carrier_name: "บริษัท โมบายอินโนเวชัน จำกัด", gps_have_mic: "Y", mileage: "0", speed_limit: "0", fuel_tank_size: "0",
+    }, "UPDATE", at, at.add(10, "day")),
+    registration(d, "NOSTRA", { vender_id: "15", unit_id: unitId, vehicle_id: "701234", province_code: "120" }, "ADD", at),
+  );
+}
 
 const regLogs = Array.from({ length: 120 }, (_, i) => {
   const d = pick(live());
@@ -550,7 +716,7 @@ const regLogs = Array.from({ length: 120 }, (_, i) => {
     deviceId: d.deviceId,
     imeiNo: d.imeiNo,
     plateNo: d.plateNo || null,
-    proxyCode: pick(["PROXY_B", "PROXY_C"]),
+    proxyCode: pick(REG_CODES),
     action: pick(["ADD", "UPDATE", "REMOVE"]),
     result,
     httpStatus: result === "SUCCESS" ? 200 : pick([400, 500, null]),
@@ -685,10 +851,10 @@ const routes: [string, RegExp, Handler][] = [
     ok(PROXIES.map((p) => ({
       proxyCode: p,
       registerType: REGISTER_PROXIES.has(p) ? "API" : "NONE",
-      canRemove: REGISTER_PROXIES.has(p),
+      canRemove: proxyDef(p)?.kind === "api",
       sendLines: LINES.filter((l) => l.proxyCode === p).length,
-      modelCount: p === "PROXY_C" ? 2 : 3,
-      models: (p === "PROXY_C" ? MODELS.slice(0, 2) : MODELS).map((m) => ({ gpsModelCode: m.gpsModelCode, name: m.gpsModelName, categoryId: m.categoryId })),
+      modelCount: proxyModels(p).length,
+      models: proxyModels(p).map((m) => ({ gpsModelCode: m.gpsModelCode, name: m.gpsModelName, categoryId: m.categoryId })),
     })))],
 
   ["POST", /^\/device\/laststatus$/, () => deviceLastStatus()],
@@ -710,18 +876,25 @@ const routes: [string, RegExp, Handler][] = [
     else devices.push({ ...fields, mId: Math.max(...devices.map((x) => x.mId)) + 1, createdAt: fmt(now()), deleted: false });
     return msg("Saved");
   }],
+  // Proposed endpoint (not in the backend yet): destinations each device sends to, keyed by mId
+  ["GET", /^\/device\/master\/destination-counts$/, () => ok(destinationCounts())],
   ["DELETE", /^\/device\/master\/(\d+)$/, (_, [id]) => {
+    if (destinationCounts()[Number(id)]) return fail(409, "Device is still sending to destinations", "DEVICE_HAS_DESTINATIONS");
     const d = devices.find((x) => x.mId === Number(id));
     if (d) d.deleted = true;
     return msg("Closed");
   }],
   ["GET", /^\/device\/destination\/info\/(\d+)$/, (_, [id]) => destinationInfo(Number(id))],
-  ["POST", /^\/device\/destination\/assign$/, ({ body }) =>
-    ok({ action: body.action, lines: LINES.filter((l) => l.proxyCode === body.proxyCode).length, mId: body.mId, proxyCode: body.proxyCode })],
+  ["POST", /^\/device\/destination\/assign$/, ({ body }) => {
+    setSending(body.mId, body.proxyCode, body.action === "OPEN");
+    return ok({ action: body.action, lines: LINES.filter((l) => l.proxyCode === body.proxyCode).length, mId: body.mId, proxyCode: body.proxyCode });
+  }],
   ["GET", /^\/device\/destination\/register\/info$/, ({ query }) => {
     const mId = Number(query.get("mId"));
     const proxyCode = query.get("proxyCode") ?? "";
     const r = registrations.find((x) => x.mId === mId && x.proxyCode === proxyCode);
+    // No defaults = no fields: the system builds all the data, so no payload is shown either
+    const defaults = proxyCode in REGISTER_DEFAULTS ? REGISTER_DEFAULTS[proxyCode] : { vehicleType: "รถบรรทุก" };
     return ok({
       mId,
       proxyCode,
@@ -729,16 +902,39 @@ const routes: [string, RegExp, Handler][] = [
       nextAction: r ? "UPDATE" : "ADD",
       lastAction: r?.lastAction ?? null,
       regRef: r?.regRef ?? null,
-      payload: r?.payload ?? null,
-      defaults: { vehicleType: "รถบรรทุก", fuelType: "ดีเซล" },
+      payload: defaults ? (r?.payload ?? null) : null,
+      defaults,
+      system: (() => {
+        const d = devices.find((x) => x.mId === mId);
+        return d ? registerSystem(proxyCode, d) : null;
+      })(),
+      required: REGISTER_REQUIRED[proxyCode] ?? [],
       registeredAt: r?.registeredAt ?? null,
       registeredBy: r?.registeredBy ?? null,
       updatedAt: r?.updatedAt ?? null,
       updatedBy: r?.updatedBy ?? null,
     });
   }],
-  ["POST", /^\/device\/destination\/register$/, ({ body }) =>
-    ok({ action: body.action, httpStatus: 200, logId: 9999, mId: body.mId, proxyCode: body.proxyCode, payload: body.form ?? {}, response: '{"status":"ok"}' })],
+  ["POST", /^\/device\/destination\/register$/, ({ body }) => {
+    const { mId, proxyCode, action } = body;
+    const form: Record<string, unknown> = body.form ?? {};
+    // To see a destination refusing: type FAIL in any field
+    if (Object.values(form).includes("FAIL")) {
+      return fail(502, `${proxyCode} rejected the data`, `REGISTER_${proxyCode}_API_FAILED`);
+    }
+    const i = registrations.findIndex((r) => r.mId === mId && r.proxyCode === proxyCode);
+    if (action === "REMOVE") {
+      setSending(mId, proxyCode, false);
+      // Without a remove API the registration stays, and opening again is an UPDATE
+      if (proxyDef(proxyCode)?.kind === "api" && i >= 0) registrations.splice(i, 1);
+    } else {
+      setSending(mId, proxyCode, true);
+      const d = devices.find((x) => x.mId === mId);
+      if (i >= 0) Object.assign(registrations[i], { payload: form, lastAction: action, updatedAt: fmt(now()), updatedBy: "mock" });
+      else if (d) registrations.push(registration(d, proxyCode, form, action, now()));
+    }
+    return ok({ action, httpStatus: 200, logId: 9999, mId, proxyCode, payload: form, response: '{"status":"ok"}' });
+  }],
   ["GET", /^\/device\/destination\/registrations$/, ({ query }) => {
     const p = query.get("proxyCode");
     const s = (query.get("search") ?? "").toLowerCase();
@@ -789,13 +985,26 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/provider$/, () => ok(CATEGORIES)],
   ["POST", /^\/provider\/device$/, ({ body }) => {
     const fel = body?.categoryId === "FEL";
-    const rows = live()
+    const rows: object[] = live()
       .filter((d) => d.categoryId === body?.categoryId)
       .map((d, i) =>
         fel
           ? { accountID: d.accountId, chassisNo: d.chassis, deviceID: d.deviceId, diwSendData: i % 3 === 0, dltPlateNo: d.plateNo, dltSendData: i % 4 !== 0, equipmentType: "TRACKER", serialNumber: d.serialNo }
           : { serialNumber: d.serialNo },
       );
+    // The provider also has boxes master closed or never had (Master › Add tags them ถูกลบใน master / ใหม่)
+    const inMaster = new Set(devices.map((d) => d.serialNo));
+    const closed = devices
+      .filter((d) => d.deleted && d.categoryId === body?.categoryId)
+      .map((d) =>
+        fel
+          ? { accountID: d.accountId, chassisNo: d.chassis, deviceID: d.deviceId, diwSendData: false, dltPlateNo: d.plateNo, dltSendData: false, equipmentType: "TRACKER", serialNumber: d.serialNo }
+          : { serialNumber: d.serialNo },
+      );
+    const extra = (PROVIDER_ONLY[body?.categoryId] ?? [])
+      .filter((p) => !inMaster.has(p.serialNumber))
+      .map((p) => (fel ? { diwSendData: false, dltSendData: false, equipmentType: "TRACKER", ...p } : p));
+    rows.unshift(...extra, ...closed);
     return ok(rows, {
       summary: fel
         ? { total: rows.length, dltSend: rows.filter((r: any) => r.dltSendData).length, diwSend: rows.filter((r: any) => r.diwSendData).length }

@@ -1,15 +1,17 @@
 import type { TransProxyLine } from "@/api";
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { proxyLineState } from "./lastStatus";
 
 /** Per-line status (same rules as Proxy last status) */
 export type LineStatus = "SENT" | "WAIT" | "LAG" | "FAIL" | "NEVER";
 
-export const LINE_COLOR: Record<LineStatus, string> = {
+/** Badge tone per line status, as in the design (ok / warn / bad / mute) */
+export const LINE_TONE: Record<LineStatus, BadgeTone> = {
   SENT: "success",
   WAIT: "warning",
-  LAG: "error",
-  FAIL: "error",
-  NEVER: "grey",
+  LAG: "danger",
+  FAIL: "danger",
+  NEVER: "neutral",
 };
 
 /** Lag at or above this many minutes = LAG */

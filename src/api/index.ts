@@ -118,9 +118,14 @@ export const deviceApi = {
       method: "POST",
     }),
   master: () => getData<T.DeviceMasterResponse>("/device/master"),
-  // TODO: no endpoints for these yet
-  /** Number of destinations each device is sending to, keyed by mId. */
-  masterDestinationCounts: () => notAvailable<Record<number, number>>(),
+  /**
+   * Number of destinations each device is sending to, keyed by mId.
+   * TODO: the backend has no endpoint yet; mock mode answers the proposed GET /device/master/destination-counts.
+   */
+  masterDestinationCounts: () =>
+    import.meta.env.VITE_MOCK === "true"
+      ? getData<Record<number, number>>("/device/master/destination-counts")
+      : notAvailable<Record<number, number>>(),
   /** Create a device via POST /device/master/upsert (no mId). Required: serialNo, categoryId, GPSModelCode, provinceCode. */
   masterCreate: (body: T.DeviceMasterSaveRequest) =>
     deviceApi.masterUpsert(body),

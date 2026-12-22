@@ -10,7 +10,17 @@ import {
   type ProxyList,
 } from "@/api";
 import DateRangeFields from "@/components/DateRangeFields.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatCard from "@/components/ui/StatCard.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import {
@@ -30,11 +40,11 @@ import {
   type SortValue,
 } from "@/utils/sort";
 import { dateOnly, durationText, timeMs } from "./lastStatus";
-import { receiveDelayColor, receiveDelayFill } from "./dlt";
+import { delayRowClass, receiveDelayColor, receiveDelayFill } from "./dlt";
 import ProxyHistoryDrawer from "./ProxyHistoryDrawer.vue";
 import {
   driverOf,
-  PROXY_SEND_COLOR,
+  PROXY_SEND_TONE,
   PROXY_SLOW_SEC,
   receiveDelay,
   sendDelay,
@@ -66,6 +76,7 @@ const { t } = useI18n();
 const { item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 const route = useRoute();
+const heading = usePageHeading();
 
 const destinations = ref<DestinationSelect[]>([]);
 const devices = ref<ProxyList[]>([]);
@@ -87,18 +98,33 @@ setQuick("1h");
 watch([from, to], ([f, e]) => {
   if (f !== quickRange[0] || e !== quickRange[1]) quick.value = "custom";
 });
+const quickModel = computed({ get: () => quick.value, set: setQuick });
+const quickOptions = computed(() => [
+  { value: "1h" as Quick, label: t("proxyHistory.hours", { n: 1 }) },
+  { value: "6h" as Quick, label: t("proxyHistory.hours", { n: 6 }) },
+  { value: "24h" as Quick, label: t("proxyHistory.hours", { n: 24 }) },
+  { value: "custom" as Quick, label: t("proxyHistory.custom") },
+]);
 
+const tooLong = computed(
+  () =>
+    !!from.value &&
+    !!to.value &&
+    rangeHours(from.value, to.value) > MAX_RANGE_HOURS,
+);
 const valid = computed(
   () =>
     tmId.value != null &&
     mId.value != null &&
     !!from.value &&
     !!to.value &&
-    rangeHours(from.value, to.value) <= MAX_RANGE_HOURS,
+    !tooLong.value,
 );
 
 // ---- Search: rows newest first, each with its state / delay / driver worked out once
 type Row = DeviceProxyHistoryResponse & {
+  /** Row key (position in the API list); identifies the row open in the drawer */
+  uid: number;
   state: ProxySendState;
   delay: number | null;
   /** receiveTime − recordTime (s), drives the row highlight */
@@ -132,8 +158,9 @@ async function load() {
   apiRows.value = [...res].sort(
     (a, b) => dayjs(b.recordTime).valueOf() - dayjs(a.recordTime).valueOf(),
   );
-  allRows.value = apiRows.value.map((r) => ({
+  allRows.value = apiRows.value.map((r, i) => ({
     ...r,
+    uid: i,
     state: sendState(r),
     delay: sendDelay(r),
     recvDelay: receiveDelay(r),
@@ -155,12 +182,15 @@ const avgSent = computed(() => {
     .map((r) => r.delay!);
   return d.length ? d.reduce((a, b) => a + b, 0) / d.length : null;
 });
+/** Number color per card, as in the design (failed = red; StatCard has no danger tone) */
+type CardTone = "default" | "success" | "warning" | "danger";
 const cards = computed(() => [
   {
     key: "all" as const,
     label: t("proxyHistory.card.all"),
     n: allRows.value.length,
     sub: t("proxyHistory.card.allSub"),
+    tone: "default" as CardTone,
   },
   {
     key: "sent" as const,
@@ -170,28 +200,30 @@ const cards = computed(() => [
       avgSent.value == null
         ? "—"
         : t("proxyHistory.card.avg", { t: durationText(avgSent.value) }),
+    tone: "success" as CardTone,
   },
   {
     key: "slow" as const,
     label: t("proxyHistory.state.slow"),
     n: count("slow"),
     sub: t("proxyHistory.card.slowSub", { n: PROXY_SLOW_SEC }),
+    tone: "warning" as CardTone,
   },
   {
     key: "failed" as const,
     label: t("proxyHistory.state.failed"),
     n: count("failed"),
     sub: "sentStatus = 2",
+    tone: "danger" as CardTone,
   },
   {
     key: "notSent" as const,
     label: t("proxyHistory.state.notSent"),
     n: count("notSent"),
     sub: t("proxyHistory.card.notSentSub"),
+    tone: "default" as CardTone,
   },
 ]);
-const cardColor = (k: Filter) =>
-  k === "all" || k === "notSent" ? undefined : PROXY_SEND_COLOR[k];
 
 const filtered = computed(() =>
   filter.value === "all"
@@ -205,9 +237,6 @@ function setFilter(k: Filter) {
 
 // ---- Paging on the page (the API returns the whole range)
 const page = ref(1);
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)),
-);
 // ---- Column sort over the whole filtered list, before paging
 const sortBy = ref<SortItem[]>([]);
 watch(sortBy, () => (page.value = 1));
@@ -233,6 +262,9 @@ const sorted = computed(() => sortRows(filtered.value, sortBy.value, sortValue))
 const rows = computed(() =>
   sorted.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
 );
+const tableHeaders = computed(() =>
+  headers.map((h) => ({ ...h, title: tr(h.title) })),
+);
 
 // ---- Header line: the searched device
 const device = computed(() =>
@@ -242,6 +274,17 @@ const destinationOf = (id: number) =>
   destinations.value.find((d) => d.tmId === id);
 const destinationTitle = (d: DestinationSelect) =>
   [d.name || d.proxyCode, `#${d.tmId}`].join(" · ");
+const deviceTitle = (d: ProxyList) =>
+  d.plateNo ? `${d.serialNo} · ${d.plateNo}` : d.serialNo;
+/** Typing matches serialNo, plate or mId (as the placeholder says) */
+const deviceFilter = (_value: string, query: string, item?: { raw: ProxyList }) => {
+  const q = query.trim().toLowerCase();
+  const d = item?.raw;
+  if (!q || !d) return true;
+  return [d.serialNo, d.plateNo, String(d.mId)].some((v) =>
+    (v ?? "").toLowerCase().includes(q),
+  );
+};
 
 // ---- Detail drawer
 const drawer = ref(false);
@@ -250,14 +293,17 @@ function openRow(r: Row) {
   selected.value = r;
   drawer.value = true;
 }
-const rowProps = ({ item }: { item: Row }) => ({
-  class: {
-    "row--selected": drawer.value && item === selected.value,
-    // Receive-delay bands, same as the Excel export (5–10 / 10–30 / > 30 min)
-    [`row--delay-${receiveDelayColor(item.recvDelay)}`]:
-      !!receiveDelayColor(item.recvDelay),
-  },
-});
+const selectedId = computed(() =>
+  drawer.value ? selected.value?.uid : undefined,
+);
+/** Receive-delay band of a row (5–10 / 10–30 / > 30 min), same as the Excel export */
+const DELAY_TONE = {
+  caution: "warning",
+  warning: "warning",
+  error: "danger",
+} as const;
+const delayBand = (r: Row) =>
+  receiveDelayColor(r.recvDelay) as keyof typeof DELAY_TONE | undefined;
 
 // ---- Export the API data[] as is (every field, titled by its key, in API order), oldest first
 async function exportExcel() {
@@ -307,299 +353,266 @@ watch(
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("proxyHistory.subtitle") }}</p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("proxyHistory.subtitle") }}</template>
+  </PageHeader>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="start">
-          <v-col cols="12" md="8">
+  <div class="page-stack">
+    <BaseCard :label="t('common.search')">
+      <div class="search">
+        <div class="search__row">
+          <FormField :label="t('proxyHistory.device')" required class="search__device">
             <v-autocomplete
               v-model="mId"
               :items="devices"
-              :item-title="(d: ProxyList) => `${d.serialNo} - ${d.plateNo}`"
+              :item-title="deviceTitle"
               item-value="mId"
-              :label="t('proxyHistory.device')"
-              class="required"
+              :custom-filter="deviceFilter"
+              :placeholder="t('proxyHistory.devicePlaceholder')"
+              class="gw-field mono-input"
               variant="outlined"
               density="compact"
-              :hint="mId == null ? t('common.required') : undefined"
-              :class="{ 'required-empty': mId == null }"
-              persistent-hint
-              hide-details="auto"
+              hide-details
             />
-          </v-col>
-          <v-col cols="12" md="4">
+          </FormField>
+          <FormField :label="t('proxyHistory.destination')" class="search__dest">
             <v-select
               v-model="tmId"
               :items="destinations"
               :item-title="destinationTitle"
               item-value="tmId"
-              :label="t('proxyHistory.destination')"
-              class="required"
+              :placeholder="t('proxyHistory.destinationPlaceholder')"
+              class="gw-field"
+              variant="outlined"
               density="compact"
-              :hint="tmId == null ? t('common.required') : undefined"
-              :class="{ 'required-empty': tmId == null }"
-              persistent-hint
-              hide-details="auto"
+              hide-details
             />
-          </v-col>
-        </v-row>
-        <v-row dense align="end" class="mt-1">
+          </FormField>
+        </div>
+
+        <div class="search__row">
           <DateRangeFields
             v-model:from="from"
             v-model:to="to"
             :max-hours="MAX_RANGE_HOURS"
+            stacked
           />
-          <v-col cols="12" md="auto">
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("dltHistory.quick") }}
-            </div>
-            <v-btn-toggle
-              :model-value="quick"
-              mandatory
-              class="segmented"
-              :aria-label="t('dltHistory.quick')"
-              @update:model-value="setQuick"
-            >
-              <v-btn value="1h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 1 })
-              }}</v-btn>
-              <v-btn value="6h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 6 })
-              }}</v-btn>
-              <v-btn value="24h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 24 })
-              }}</v-btn>
-              <v-btn value="custom" variant="text">{{
-                t("dltHistory.custom")
-              }}</v-btn>
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" md="auto">
-            <v-btn
-              color="primary"
-              height="40"
-              :loading="loading"
-              :disabled="!valid"
-              @click="load"
-            >
-              {{ t("common.find") }}
-            </v-btn>
-          </v-col>
-        </v-row>
-        <div class="text-caption text-medium-emphasis mt-3">
-          {{ t("proxyHistory.hint") }}
+          <div class="quick">
+            <span class="quick__label" aria-hidden="true">{{ t("proxyHistory.quick") }}</span>
+            <SegmentedFilter
+              v-model="quickModel"
+              :options="quickOptions"
+              :label="t('proxyHistory.quick')"
+            />
+          </div>
+          <BaseButton
+            variant="primary"
+            :loading="loading"
+            :disabled="!valid"
+            @click="load"
+          >
+            {{ t("common.search") }}
+          </BaseButton>
         </div>
-      </v-card-text>
-    </v-card>
 
-    <div class="cards">
-      <v-card
+        <NoticeBox v-if="tooLong" tone="danger">
+          {{ t("proxyHistory.rangeTooLong", { hours: MAX_RANGE_HOURS }) }}
+        </NoticeBox>
+
+        <p class="gw-footnote">{{ t("proxyHistory.hint") }}</p>
+      </div>
+    </BaseCard>
+
+    <div role="group" :aria-label="t('proxyHistory.summary')" class="stats">
+      <StatCard
         v-for="c in cards"
         :key="c.key"
-        :class="['stat', { 'stat--active': filter === c.key }]"
+        :label="c.label"
+        :value="searched ? c.n : '—'"
+        :sub="c.sub"
+        :tone="c.tone"
+        :pressed="filter === c.key"
         :disabled="!searched"
+        large
         @click="setFilter(c.key)"
-      >
-        <v-card-text>
-          <div class="text-body-2 text-medium-emphasis">{{ c.label }}</div>
-          <div
-            :class="[
-              'text-h4 font-weight-bold my-1',
-              cardColor(c.key) && `text-${cardColor(c.key)}`,
-            ]"
-          >
-            {{ searched ? c.n.toLocaleString() : "—" }}
-          </div>
-          <div class="text-caption text-medium-emphasis">{{ c.sub }}</div>
-        </v-card-text>
-      </v-card>
+      />
     </div>
 
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="flex-grow-1 text-body-1">
-          <i18n-t
-            v-if="searched"
-            keypath="proxyHistory.showing"
-            scope="global"
-            tag="span"
-          >
-            <template #n
-              ><b>{{ filtered.length.toLocaleString() }}</b></template
-            >
+    <BaseCard :label="t('common.results')" flush class="results">
+      <template #header>
+        <span v-if="searched">
+          <i18n-t keypath="proxyHistory.showing" scope="global" tag="span">
+            <template #n><strong>{{ filtered.length.toLocaleString() }}</strong></template>
             <template #total>{{ allRows.length.toLocaleString() }}</template>
           </i18n-t>
-          <span v-if="searched && device" class="text-medium-emphasis">
-            · {{ device.serialNo }} · {{ device.plateNo }}</span
-          >
-          <span v-if="!searched" class="text-body-2 text-medium-emphasis">{{
-            t("proxyHistory.notSearched")
-          }}</span>
-        </div>
-        <v-btn
-          variant="outlined"
+          <span v-if="device" class="muted"> · {{ device.serialNo }} · {{ orDash(device.plateNo) }}</span>
+        </span>
+        <span v-else class="muted">{{ t("proxyHistory.notSearched") }}</span>
+        <BaseButton
+          size="xs"
+          icon="mdi-microsoft-excel"
           :disabled="!allRows.length"
           @click="exportExcel"
         >
-          Export Excel
-        </v-btn>
-      </v-card-text>
+          {{ t("common.exportExcel") }}
+        </BaseButton>
+      </template>
 
-      <v-alert
-        v-if="error"
-        type="error"
-        variant="tonal"
-        density="compact"
-        class="mx-4 mb-2"
-        >{{ error }}</v-alert
-      >
+      <div v-if="error" class="alerts">
+        <NoticeBox tone="danger">{{ error }}</NoticeBox>
+      </div>
 
-      <!-- -server: sorting and paging are done above over the whole list -->
-      <v-data-table-server
+      <!-- Server mode: sorting and paging are done above over the whole list -->
+      <DataTable
+        :row-class="(r: Row) => delayRowClass(r.recvDelay)"
         v-model:sort-by="sortBy"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+        v-model:page="page"
+        :items-per-page="PAGE_SIZE"
+        :headers="tableHeaders"
         :items="rows"
-        :items-length="rows.length"
-        :items-per-page="-1"
+        :items-length="filtered.length"
+        :item-value="(r: Row) => r.uid"
+        :selected="selectedId"
         :loading="loading"
-        :no-data-text="
-          searched ? t('dltHistory.noData') : t('proxyHistory.notSearched')
-        "
-        :row-props="rowProps"
-        density="comfortable"
-        class="rows"
-        hide-default-footer
-        hover
+        :no-data-text="searched ? t('proxyHistory.noData') : t('proxyHistory.notSearched')"
+        :min-width="1000"
+        small-headers
       >
+        <template #footer-info>
+          {{ t("proxyHistory.page", { page, size: PAGE_SIZE }) }}
+        </template>
         <template #item.recordTime="{ value }">
-          <div class="text-no-wrap">{{ dateOnly(value) }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ timeMs(value) }}
-          </div>
+          <span class="nowrap tabular">{{ dateOnly(value) }}</span>
+          <span class="cell-sub nowrap tabular">{{ timeMs(value) }}</span>
         </template>
         <template #item.destination="{ item }">
-          <div class="font-mono text-no-wrap">
-            {{ item.proxyCode }} #{{ item.tmId }}
-          </div>
-          <div
+          <span class="font-mono mono-sm nowrap">{{ item.proxyCode }} #{{ item.tmId }}</span>
+          <span
             v-if="item.tmType || destinationOf(item.tmId)?.tmType"
-            class="text-caption text-medium-emphasis"
+            class="cell-sub"
           >
             {{ item.tmType || destinationOf(item.tmId)?.tmType }}
-          </div>
+          </span>
         </template>
         <template #item.typeLocation="{ value }">
-          <span class="font-mono">{{ orDash(value) }}</span>
+          <span class="font-mono mono-sm">{{ orDash(value) }}</span>
         </template>
         <template #item.driverId="{ item }">
-          <span class="font-mono">{{ item.driver || "—" }}</span>
+          <span class="font-mono mono-sm nowrap">{{ item.driver || "—" }}</span>
         </template>
         <template #item.receiveTime="{ item, value }">
-          <div class="font-mono text-no-wrap">
-            {{ value ? timeMs(value) : "—" }}
-          </div>
-          <v-chip
-            v-if="receiveDelayColor(item.recvDelay)"
-            size="x-small"
-            variant="tonal"
-            :color="receiveDelayColor(item.recvDelay)"
-            class="delay-text font-mono font-weight-bold mt-1"
+          <span class="font-mono mono-sm nowrap">{{ value ? timeMs(value) : "—" }}</span>
+          <span
+            v-if="delayBand(item as Row)"
+            :class="['band', `band--${delayBand(item as Row)}`]"
           >
-            +{{ durationText(item.recvDelay!) }}
-          </v-chip>
+            <StatusBadge :tone="DELAY_TONE[delayBand(item as Row)!]">
+              +{{ durationText(item.recvDelay!) }}
+            </StatusBadge>
+          </span>
         </template>
         <template #item.sentTime="{ value }">
-          <span class="font-mono text-no-wrap">{{
-            value ? timeMs(value) : "—"
-          }}</span>
+          <span class="font-mono mono-sm nowrap">{{ value ? timeMs(value) : "—" }}</span>
         </template>
         <template #item.delay="{ item }">
-          <span v-if="item.delay == null" class="text-medium-emphasis">—</span>
-          <v-chip
-            v-else-if="item.delay > PROXY_SLOW_SEC"
-            size="small"
-            variant="tonal"
-            color="warning"
-            class="font-weight-bold text-no-wrap"
-          >
+          <span v-if="item.delay == null" class="muted-2 mono-sm">—</span>
+          <StatusBadge v-else-if="item.delay > PROXY_SLOW_SEC" tone="warning" class="nowrap">
             {{ durationText(item.delay) }}
-          </v-chip>
-          <span v-else class="text-medium-emphasis text-no-wrap">{{
-            durationText(item.delay)
-          }}</span>
+          </StatusBadge>
+          <span v-else class="muted-2 mono-sm nowrap">{{ durationText(item.delay) }}</span>
         </template>
         <template #item.state="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="PROXY_SEND_COLOR[item.state]"
-            class="font-weight-bold text-no-wrap"
-          >
+          <StatusBadge :tone="PROXY_SEND_TONE[(item as Row).state]" class="nowrap">
             {{ t(`proxyHistory.state.${item.state}`) }}
-          </v-chip>
+          </StatusBadge>
         </template>
         <template #item.view="{ item }">
-          <v-btn
-            size="small"
-            variant="outlined"
-            :title="t('dltHistory.viewTitle')"
-            @click="openRow(item)"
+          <BaseButton
+            size="xs"
+            :aria-label="`${t('proxyHistory.view')} ${item.proxyCode} #${item.tmId} ${item.recordTime}`"
+            @click="openRow(item as Row)"
           >
-            {{ t("lastStatus.view") }}
-          </v-btn>
+            {{ t("proxyHistory.view") }}
+          </BaseButton>
         </template>
-      </v-data-table-server>
+      </DataTable>
+    </BaseCard>
 
-      <v-divider />
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <span class="text-body-2 text-medium-emphasis">
-          {{ t("proxyHistory.page", { page, size: PAGE_SIZE }) }}
-        </span>
-        <v-spacer />
-        <v-pagination
-          v-model="page"
-          :length="pageCount"
-          :total-visible="5"
-          density="comfortable"
-          variant="outlined"
-          active-color="primary"
-          size="small"
-        />
-      </v-card-text>
-    </v-card>
+    <p class="gw-footnote">{{ t("proxyHistory.footnote") }}</p>
 
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("proxyHistory.footnote") }}
-    </p>
-
-    <ProxyHistoryDrawer
-      v-model="drawer"
-      :row="selected"
-    />
+    <ProxyHistoryDrawer v-model="drawer" :row="selected" />
   </div>
 </template>
 
 <style scoped>
-.cards {
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.search__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gw-space-3);
+}
+.search__device {
+  flex: 2 1 280px;
+}
+.search__dest {
+  flex: 1 1 240px;
+}
+.search__row :deep(.gw-date-range__field) {
+  flex: 1 1 190px;
+}
+.mono-input :deep(input) {
+  font-family: var(--gw-font-mono);
+  font-size: var(--gw-font-size-sm);
+}
+.quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.quick__label {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 16px;
+  gap: var(--gw-space-3);
 }
-.stat {
-  border: 1px solid rgb(var(--v-theme-input-border));
-  box-shadow: none;
+.alerts {
+  padding: var(--gw-space-3) var(--gw-space-4) 0;
 }
-.stat--active {
-  border: 2px solid rgb(var(--v-theme-primary));
+.band {
+  display: block;
+  margin-top: var(--gw-space-1);
 }
-.rows :deep(td) {
-  vertical-align: top;
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+.muted {
+  color: var(--gw-text-3);
 }
-.rows :deep(.row--selected td) {
-  background: rgba(var(--v-theme-primary), 0.05);
+.muted-2 {
+  color: var(--gw-text-2);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 </style>

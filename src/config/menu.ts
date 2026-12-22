@@ -33,6 +33,8 @@ export interface MenuItem {
   icon?: string;
   /** Data retention for history pages, e.g. '7D', '6M'. */
   retention?: string;
+  /** The page draws its own heading (PageHeader with actions) instead of the layout's */
+  ownHeader?: boolean;
   component: () => Promise<Component>;
 }
 
@@ -66,6 +68,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/device-last-status",
     name: "device-last-status",
     code: "MONITORING_DEVICE_LAST_STATUS",
+    ownHeader: true,
     component: () => import("@/views/monitoring/DeviceLastStatusView.vue"),
   },
   {
@@ -73,6 +76,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/proxy-last-status",
     name: "proxy-last-status",
     code: "MONITORING_PROXY_LAST_STATUS",
+    ownHeader: true,
     component: () => import("@/views/monitoring/ProxyLastStatusView.vue"),
   },
   {
@@ -80,6 +84,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/proxy-history",
     name: "proxy-history",
     code: "MONITORING_PROXY_HISTORY",
+    ownHeader: true,
     retention: "7D",
     component: () => import("@/views/monitoring/ProxyHistoryView.vue"),
   },
@@ -88,6 +93,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/dlt-history",
     name: "dlt-history",
     code: "MONITORING_DLT_HISTORY",
+    ownHeader: true,
     retention: "6M",
     component: () => import("@/views/monitoring/DltHistoryView.vue"),
   },
@@ -96,6 +102,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/gps-data-history",
     name: "gps-data-history",
     code: "MONITORING_GPS_DATA_HISTORY",
+    ownHeader: true,
     retention: "6M",
     component: () => import("@/views/monitoring/GpsDataHistoryView.vue"),
   },
@@ -104,6 +111,7 @@ export const pages: MenuItem[] = [
     path: "/monitoring/device-data-transmission",
     name: "device-data-transmission",
     code: "MONITORING_DEVICE_DATA_TRANSMISSION",
+    ownHeader: true,
     component: () => import("@/views/monitoring/DeviceDataTransmissionView.vue"),
   },
 
@@ -113,6 +121,7 @@ export const pages: MenuItem[] = [
     path: "/device/master",
     name: "device-master",
     code: "DEVICE_MASTER",
+    ownHeader: true,
     component: () => import("@/views/device/MasterView.vue"),
   },
   {
@@ -136,6 +145,7 @@ export const pages: MenuItem[] = [
     path: "/proxy/assign-destination",
     name: "proxy-assign-destination",
     code: "PROXY_ASSIGN_DESTINATION",
+    ownHeader: true,
     component: () => import("@/views/proxy/AssignDestinationView.vue"),
   },
   {
@@ -143,6 +153,7 @@ export const pages: MenuItem[] = [
     path: "/proxy/device-registration",
     name: "proxy-device-registration",
     code: "PROXY_DEVICE_REGISTRATION",
+    ownHeader: true,
     component: () => import("@/views/proxy/DeviceRegistrationView.vue"),
   },
   {
@@ -150,6 +161,7 @@ export const pages: MenuItem[] = [
     path: "/proxy/device-registration-log",
     name: "proxy-device-registration-log",
     code: "PROXY_DEVICE_REGISTRATION_LOG",
+    ownHeader: true,
     component: () => import("@/views/proxy/DeviceRegistrationLogView.vue"),
   },
   {
@@ -157,6 +169,7 @@ export const pages: MenuItem[] = [
     path: "/proxy/support",
     name: "proxy-support",
     code: "PROXY_SUPPORT",
+    ownHeader: true,
     component: () => import("@/views/proxy/ProxySupportView.vue"),
   },
 

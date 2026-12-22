@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   deviceApi,
@@ -8,20 +8,33 @@ import {
   type DeviceLastStatusEnvelope,
   type DeviceLastStatusResponse,
 } from "@/api";
+import AutoRefreshControl from "@/components/ui/AutoRefreshControl.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SearchInput from "@/components/ui/SearchInput.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatCard from "@/components/ui/StatCard.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useLoader } from "@/composables/useLoader";
-import { usePageActive } from "@/composables/usePageActive";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import { downloadExcel, exportColumns, orDash } from "@/utils/format";
 import DeviceLastStatusDrawer from "./DeviceLastStatusDrawer.vue";
 import {
   agoText,
+  categoryTone,
   dateOnly,
   diffText,
   secondsSince,
-  STATUS_COLOR,
+  STATUS_TONE,
   SWIPE_IN,
-  timeOnly,
+  timeMs,
 } from "./lastStatus";
 
 type Row = DeviceLastStatusResponse;
@@ -67,11 +80,13 @@ const exportHeaders = [
 ];
 
 const { t } = useI18n();
+const heading = usePageHeading();
 const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 
 const res = ref<DeviceLastStatusEnvelope>();
 const loadedAt = ref("");
+const loadedMs = ref(Date.now());
 const q = ref("");
 const category = ref("ALL");
 const model = ref<string | null>(null);
@@ -79,7 +94,6 @@ const status = ref<StatusFilter>("ALL");
 const page = ref(1);
 
 async function load() {
-  countdown.value = REFRESH_SEC;
   const r = await run(deviceApi.lastStatus);
   if (!r) return;
   res.value = r;
@@ -87,31 +101,18 @@ async function load() {
   loadedAt.value = dayjs(loadedMs.value).format("HH:mm:ss");
 }
 
-// Auto refresh: tick every second, reload when the countdown hits 0.
-// Paused while a load is running, the browser tab is hidden or this page's
-// tab is in the background (the page is kept alive).
-const autoRefresh = ref(true);
-const countdown = ref(REFRESH_SEC);
-// API refresh only while the page is in use (current tab, browser tab visible,
-// user not idle); coming back after a pause refreshes at once
-const { active } = usePageActive(() => (countdown.value = 1));
-/** Ticks every second so the "x ago" texts stay fresh between loads (no API call) */
-const now = ref(Date.now());
-const loadedMs = ref(Date.now());
-let timer: ReturnType<typeof setInterval> | undefined;
-
-onMounted(() => {
-  load();
-  timer = setInterval(() => {
-    if (document.hidden) return;
-    now.value = Date.now();
-    if (!active.value) return;
-    if (!autoRefresh.value || loading.value) return;
-    if (--countdown.value <= 0) load();
-  }, 1000);
+// Auto refresh every minute by default; paused while a load is running, the browser
+// tab is hidden or this page's tab is in the background. `now` ticks every second
+// so the "x ago" texts stay fresh between loads (no API call).
+const { interval, countdown, now, reset } = useAutoRefresh(load, {
+  loading,
+  interval: REFRESH_SEC,
 });
-onUnmounted(() => clearInterval(timer));
-watch(autoRefresh, () => (countdown.value = REFRESH_SEC));
+function refresh() {
+  reset();
+  load();
+}
+onMounted(load);
 
 // The API's ageSec is as of the load; add the time since then
 const ageNow = (r: Row) =>
@@ -127,17 +128,10 @@ function openDetail(r: Row) {
   selectedSerial.value = r.serialNo;
   drawer.value = true;
 }
-const onRowClick = (_e: Event, { item }: { item: Row }) => openDetail(item);
-const rowProps = ({ item }: { item: Row }) => ({
-  class: {
-    "row--clickable": true,
-    "row--selected": drawer.value && item.serialNo === selectedSerial.value,
-  },
-});
 
 function swipeCaption(r: Row) {
   const sec = secondsSince(r.swipeTime, now.value);
-  const time = timeOnly(r.swipeTime);
+  const time = timeMs(r.swipeTime);
   return sec == null ? time : `${time} · ${agoText(sec)}`;
 }
 
@@ -158,6 +152,10 @@ const isMismatch = (r: Row) => misMI(r) || misProvider(r);
 const categories = computed(() =>
   [...new Set(rows.value.map((r) => r.categoryId).filter(Boolean))].sort(),
 );
+const categoryOptions = computed(() => [
+  { value: "ALL", label: t("lastStatus.allCategories") },
+  ...categories.value.map((c) => ({ value: c, label: c })),
+]);
 // Models offered for the chosen category only
 const models = computed(() =>
   [
@@ -171,6 +169,10 @@ const models = computed(() =>
     ),
   ].sort(),
 );
+const modelItems = computed(() => [
+  { title: t("lastStatus.allModels"), value: null },
+  ...models.value.map((m) => ({ title: m, value: m })),
+]);
 watch(models, (list) => {
   if (model.value && !list.includes(model.value)) model.value = null;
 });
@@ -179,6 +181,14 @@ const query = computed(() => (q.value ?? "").trim().toLowerCase());
 const filtered = computed(
   () => !!query.value || category.value !== "ALL" || !!model.value,
 );
+/** Any filter, the status cards included (shows "ล้างตัวกรอง") */
+const anyFilter = computed(() => filtered.value || status.value !== "ALL");
+function clearFilters() {
+  q.value = "";
+  category.value = "ALL";
+  model.value = null;
+  status.value = "ALL";
+}
 
 // Rows matching search / category / model; the stat cards count these
 const base = computed(() =>
@@ -225,6 +235,7 @@ const counts = computed(() => {
   };
 });
 
+type StatTone = "default" | "success" | "warning" | "danger";
 const stats = computed(() => {
   const c = counts.value;
   const min = onlineMin.value;
@@ -233,21 +244,25 @@ const stats = computed(() => {
       key: "ALL",
       label: t("lastStatus.stat.total"),
       value: c.total,
-      sub: t("lastStatus.stat.totalSub"),
+      sub: t(
+        filtered.value
+          ? "lastStatus.stat.totalSubFiltered"
+          : "lastStatus.stat.totalSub",
+      ),
     },
     {
       key: "ONLINE",
       label: t("lastStatus.stat.online"),
       value: c.online,
       sub: t("lastStatus.stat.onlineSub", { min }),
-      color: "success",
+      tone: "success",
     },
     {
       key: "OFFLINE",
       label: t("lastStatus.stat.offline"),
       value: c.offline,
       sub: t("lastStatus.stat.offlineSub", { min }),
-      color: "error",
+      tone: "danger",
     },
     {
       key: "NEVER",
@@ -264,14 +279,14 @@ const stats = computed(() => {
         provider: c.mismatchProvider,
         sec: mismatchSec.value,
       }),
-      color: c.mismatch ? "warning" : undefined,
+      tone: c.mismatch ? "warning" : undefined,
     },
   ] as {
     key: StatusFilter;
     label: string;
     value: number;
     sub: string;
-    color?: string;
+    tone?: StatTone;
   }[];
 });
 
@@ -285,16 +300,16 @@ const refInfo = computed(() => {
   });
 });
 
-const partialSources = computed(() =>
-  (res.value?.errors ?? [])
-    .map((e) => (e.message ? `${e.source} (${e.message})` : e.source))
-    .join(", "),
-);
+const sourceErrors = computed(() => res.value?.errors ?? []);
 
-// + = gateway behind (error), - = other system older (warning)
-const diffColor = (v: number) => (v > 0 ? "error" : "warning");
+// + = gateway behind (danger), - = other system older (warning)
+const diffTone = (v: number) => (v > 0 ? "danger" : "warning");
 const diffClass = (v: number | null) =>
-  v == null ? "text-medium-emphasis" : v === 0 ? "text-success" : undefined;
+  v == null ? "diff--none" : v === 0 ? "diff--ok" : undefined;
+
+const tableHeaders = computed(() =>
+  headers.map((h) => ({ ...h, title: tr(h.title) })),
+);
 
 const exporting = ref(false);
 
@@ -322,265 +337,177 @@ async function exportExcel() {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">
-      {{ t("lastStatus.subtitle", { min: onlineMin }) }}
-    </p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("lastStatus.subtitle", { min: onlineMin }) }}</template>
+    <template #actions>
+      <AutoRefreshControl
+        v-model="interval"
+        :updated-at="loadedAt"
+        :countdown="countdown"
+        :loading="loading"
+        @refresh="refresh"
+      />
+    </template>
+  </PageHeader>
 
-    <div class="stats">
-      <v-card
+  <div class="page-stack">
+    <NoticeBox v-if="error" tone="danger">{{ error }}</NoticeBox>
+    <NoticeBox v-if="sourceErrors.length" tone="warning" :title="t('lastStatus.partialTitle')">
+      <span v-for="(e, i) in sourceErrors" :key="i">
+        <span class="font-mono source">{{ e.source }}</span>
+        <template v-if="e.message"> · {{ e.message }}</template>
+      </span>
+    </NoticeBox>
+
+    <div class="stats" role="group" :aria-label="t('lastStatus.summary')">
+      <StatCard
         v-for="s in stats"
         :key="s.key"
-        class="stat"
-        :class="{ 'stat--active': status === s.key }"
+        :label="s.label"
+        :value="s.value"
+        :sub="s.sub"
+        :tone="s.tone"
+        :pressed="status === s.key"
+        large
         @click="status = s.key"
-      >
-        <v-card-text>
-          <div class="text-body-2 text-medium-emphasis">{{ s.label }}</div>
-          <div
-            class="text-h4 font-weight-bold tabular my-2"
-            :class="s.color && `text-${s.color}`"
-          >
-            {{ s.value.toLocaleString() }}
-          </div>
-          <div class="text-caption text-medium-emphasis">{{ s.sub }}</div>
-        </v-card-text>
-      </v-card>
+      />
     </div>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="end">
-          <v-col cols="12" md="5">
-            <div class="text-body-2 mb-1">{{ t("lastStatus.search") }}</div>
-            <v-text-field
-              v-model="q"
-              :placeholder="t('lastStatus.searchPlaceholder')"
-              prepend-inner-icon="mdi-magnify"
-              density="compact"
-              clearable
-              hide-details
-            />
-          </v-col>
-          <v-col cols="12" sm="auto">
-            <div class="text-body-2 mb-1">{{ t("lastStatus.category") }}</div>
-            <v-btn-toggle
-              v-model="category"
-              mandatory
-              class="segmented"
-              :aria-label="t('lastStatus.category')"
-            >
-              <v-btn value="ALL" variant="text">{{
-                t("lastStatus.allCategories")
-              }}</v-btn>
-              <v-btn
-                v-for="c in categories"
-                :key="c"
-                :value="c"
-                variant="text"
-                >{{ c }}</v-btn
-              >
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" sm>
-            <div class="text-body-2 mb-1">{{ t("lastStatus.gpsModel") }}</div>
-            <v-select
-              v-model="model"
-              :items="[
-                { title: t('lastStatus.allModels'), value: null },
-                ...models.map((m) => ({ title: m, value: m })),
-              ]"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto" class="d-flex align-center ga-3">
-            <v-btn
-              variant="outlined"
-              height="40"
-              prepend-icon="mdi-refresh"
-              :loading="loading"
-              @click="load"
-            >
-              {{ t("lastStatus.reload") }}
-            </v-btn>
-            {{ t("lastStatus.autoRefreshIn", { sec: countdown }) }}
-          </v-col>
-        </v-row>
-      </v-card-text>
-    </v-card>
-
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="text-body-2">
-          <i18n-t keypath="lastStatus.info" scope="global">
-            <template #shown
-              ><b>{{ shown.length.toLocaleString() }}</b></template
-            >
-            <template #total>{{ counts.total.toLocaleString() }}</template>
-            <template #loadedAt>{{ loadedAt || "-" }}</template>
-          </i18n-t>
-          <span v-if="refInfo" class="text-medium-emphasis">
-            · {{ refInfo }}</span
-          >
+    <BaseCard :label="t('common.filters')">
+      <div class="filters">
+        <FormField :label="t('lastStatus.search')" class="filters__search">
+          <SearchInput
+            v-model="q"
+            :label="t('lastStatus.search')"
+            :placeholder="t('lastStatus.searchPlaceholder')"
+          />
+        </FormField>
+        <div class="seg-field">
+          <span class="seg-field__label" aria-hidden="true">{{ t("lastStatus.category") }}</span>
+          <SegmentedFilter v-model="category" :options="categoryOptions" :label="t('lastStatus.category')" />
         </div>
-        <v-spacer />
-        <v-btn
-          v-if="can('export')"
-          variant="outlined"
-          prepend-icon="mdi-microsoft-excel"
-          :disabled="!shown.length"
-          :loading="exporting"
-          @click="exportExcel"
-        >
-          {{ t("common.export") }}
-        </v-btn>
-      </v-card-text>
+        <FormField :label="t('lastStatus.gpsModel')" class="filters__model">
+          <v-select
+            v-model="model"
+            :items="modelItems"
+            class="gw-field"
+            density="compact"
+            variant="outlined"
+            hide-details
+          />
+        </FormField>
+      </div>
+    </BaseCard>
 
-      <v-card-text
-        v-if="error || partialSources"
-        class="pt-0 d-flex flex-column ga-2"
-      >
-        <v-alert v-if="error" type="error" variant="tonal" density="compact">{{
-          error
-        }}</v-alert>
-        <v-alert
-          v-if="partialSources"
-          type="warning"
-          variant="tonal"
-          density="compact"
-        >
-          {{ t("lastStatus.partial", { sources: partialSources }) }}
-        </v-alert>
-      </v-card-text>
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <span>
+          <i18n-t keypath="lastStatus.info" scope="global">
+            <template #shown><strong>{{ shown.length.toLocaleString() }}</strong></template>
+            <template #total>{{ counts.total.toLocaleString() }}</template>
+          </i18n-t>
+          <span class="muted">
+            · {{ t("lastStatus.loadedAt", { at: loadedAt || "-" }) }}
+            <template v-if="refInfo"> · {{ refInfo }}</template>
+          </span>
+        </span>
+        <span class="header-actions">
+          <button v-if="anyFilter" type="button" class="link-btn" @click="clearFilters">
+            {{ t("lastStatus.clearFilters") }}
+          </button>
+          <BaseButton
+            v-if="can('export')"
+            size="xs"
+            icon="mdi-microsoft-excel"
+            :disabled="!shown.length"
+            :loading="exporting"
+            @click="exportExcel"
+          >
+            {{ t("common.exportExcel") }}
+          </BaseButton>
+        </span>
+      </template>
 
-      <v-data-table
+      <DataTable
         v-model:page="page"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+        :headers="tableHeaders"
         :items="shown"
+        item-value="serialNo"
         :items-per-page="PAGE_SIZE"
+        :selected="drawer ? selectedSerial : undefined"
         :loading="loading"
         :no-data-text="t('lastStatus.noData')"
-        :row-props="rowProps"
-        density="comfortable"
-        hover
-        @click:row="onRowClick"
+        :min-width="1100"
+        small-headers
+        clickable
+        @click:row="openDetail"
       >
+        <template #footer-info>{{ t("lastStatus.page", { page, size: PAGE_SIZE }) }}</template>
         <template #item.serialNo="{ item }">
-          <div class="font-mono text-no-wrap">{{ item.serialNo }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ orDash(item.plateNo) }} {{ item.provinceName ?? "" }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.serialNo }}</span>
+          <span class="cell-sub nowrap">{{ orDash(item.plateNo) }} {{ item.provinceName ?? "" }}</span>
         </template>
         <template #item.categoryId="{ item }">
-          <v-chip
-            v-if="item.categoryId"
-            size="x-small"
-            variant="tonal"
-            color="primary"
-            class="font-weight-bold"
-          >
+          <StatusBadge v-if="item.categoryId" :tone="categoryTone(item.categoryId)" class="font-mono">
             {{ item.categoryId }}
-          </v-chip>
-          <div class="text-caption text-medium-emphasis">
-            {{ orDash(item.gpsModelName) }}
-          </div>
+          </StatusBadge>
+          <span class="cell-sub cell-sub--gap nowrap">{{ orDash(item.gpsModelName) }}</span>
         </template>
         <template #item.recordTime="{ value }">
           <template v-if="value">
-            <div class="text-no-wrap">{{ dateOnly(value) }}</div>
-            <div class="text-caption text-medium-emphasis">
-              {{ timeOnly(value) }}
-            </div>
+            <span class="nowrap tabular">{{ dateOnly(value) }}</span>
+            <span class="cell-sub nowrap tabular">{{ timeMs(value) }}</span>
           </template>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="none">—</span>
         </template>
         <template #item.status="{ item }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="STATUS_COLOR[item.status]"
-          >
+          <StatusBadge :tone="STATUS_TONE[item.status as DeviceLastStatus]">
             {{ t(`lastStatus.status.${item.status}`) }}
-          </v-chip>
-          <div
-            v-if="item.status !== 'NEVER'"
-            class="text-caption text-medium-emphasis text-no-wrap"
-          >
+          </StatusBadge>
+          <span v-if="item.status !== 'NEVER'" class="cell-sub cell-sub--gap nowrap">
             {{ agoText(ageNow(item)) }}
-          </div>
+          </span>
         </template>
         <template #item.engineStatus="{ item }">
-          <v-chip
-            v-if="item.status !== 'NEVER'"
-            size="small"
-            variant="tonal"
-            :color="item.engineStatus ? 'success' : undefined"
-          >
-            {{
-              t(item.engineStatus ? "lastStatus.engine.on" : "lastStatus.engine.off")
-            }}
-          </v-chip>
-          <span v-else class="text-medium-emphasis">—</span>
+          <StatusBadge v-if="item.status !== 'NEVER'" :tone="item.engineStatus ? 'success' : 'neutral'">
+            {{ t(item.engineStatus ? "lastStatus.engine.on" : "lastStatus.engine.off") }}
+          </StatusBadge>
+          <span v-else class="none">—</span>
         </template>
         <template #item.swipeTime="{ item }">
           <template v-if="item.swipeTime">
-            <v-chip
-              size="small"
-              variant="tonal"
-              :color="item.swipeType === SWIPE_IN ? 'success' : 'warning'"
-            >
-              {{
-                t(
-                  item.swipeType === SWIPE_IN
-                    ? "lastStatus.swipe.in"
-                    : "lastStatus.swipe.out",
-                )
-              }}
-            </v-chip>
-            <div class="text-caption text-medium-emphasis text-no-wrap">
-              {{ swipeCaption(item) }}
-            </div>
+            <StatusBadge :tone="item.swipeType === SWIPE_IN ? 'success' : 'warning'">
+              {{ t(item.swipeType === SWIPE_IN ? "lastStatus.swipe.in" : "lastStatus.swipe.out") }}
+            </StatusBadge>
+            <span class="cell-sub cell-sub--gap nowrap tabular">{{ swipeCaption(item as Row) }}</span>
           </template>
-          <span v-else class="text-body-2 text-disabled">
-            {{ t("lastStatus.swipe.none") }}
-          </span>
+          <span v-else class="swipe-none nowrap">{{ t("lastStatus.swipe.none") }}</span>
         </template>
-        <template
-          v-for="k in ['diffMISec', 'diffProviderSec'] as const"
-          :key="k"
-          #[`item.${k}`]="{ value }"
-        >
-          <v-chip
-            v-if="off(value)"
-            size="small"
-            variant="tonal"
-            :color="diffColor(value)"
-            class="font-mono font-weight-bold"
-          >
+        <template v-for="k in ['diffMISec', 'diffProviderSec'] as const" :key="k" #[`item.${k}`]="{ value }">
+          <StatusBadge v-if="off(value)" :tone="diffTone(value)" class="font-mono">
             {{ diffText(value) }}
-          </v-chip>
-          <span
-            v-else
-            class="font-mono text-no-wrap"
-            :class="diffClass(value)"
-          >
+          </StatusBadge>
+          <span v-else class="font-mono mono-sm nowrap" :class="diffClass(value)">
             {{ diffText(value) }}
           </span>
         </template>
         <template #item.customerName="{ value }">
-          <div class="customer">{{ orDash(value) }}</div>
+          <span class="customer">{{ orDash(value) }}</span>
         </template>
         <template #item.view="{ item }">
-          <v-btn size="small" variant="outlined" @click.stop="openDetail(item)">
+          <BaseButton size="xs" :aria-label="`${t('lastStatus.view')} ${item.serialNo}`" @click.stop="openDetail(item as Row)">
             {{ t("lastStatus.view") }}
-          </v-btn>
+          </BaseButton>
         </template>
-      </v-data-table>
-    </v-card>
+      </DataTable>
+    </BaseCard>
 
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("lastStatus.footnote", { sec: mismatchSec }) }}
+    <p class="gw-footnote">
+      <i18n-t keypath="lastStatus.footnote" scope="global">
+        <template #sec>{{ mismatchSec }}</template>
+        <template #summary><span class="font-mono">summary</span></template>
+        <template #ref><span class="font-mono">ref</span></template>
+      </i18n-t>
     </p>
 
     <DeviceLastStatusDrawer
@@ -594,28 +521,101 @@ async function exportExcel() {
 </template>
 
 <style scoped>
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.source {
+  font-weight: 600;
+}
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--gw-space-3);
 }
-.stat {
-  border: 2px solid transparent;
+/* StatCard has no danger tone: the Offline number is red */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-3);
+  align-items: flex-end;
 }
-.stat--active {
-  border-color: rgb(var(--v-theme-primary));
+.filters__search {
+  flex: 2 1 260px;
+}
+.filters__model {
+  flex: 1 1 200px;
+}
+.seg-field {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+}
+.seg-field__label {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
+.link-btn {
+  min-height: var(--gw-control-height-sm);
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--gw-primary);
+  font: inherit;
+  font-size: var(--gw-font-size-xs);
+  cursor: pointer;
+}
+.link-btn:hover {
+  color: var(--gw-primary-hover);
+}
+.link-btn:focus-visible {
+  outline: 2px solid var(--gw-primary);
+  outline-offset: 2px;
+  border-radius: var(--gw-radius-control);
+}
+.muted {
+  color: var(--gw-text-3);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.cell-sub--gap {
+  margin-top: 2px;
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
 }
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+.none,
+.diff--none {
+  color: var(--gw-disabled);
+}
+.diff--ok {
+  color: var(--gw-badge-success-fg);
+}
+.swipe-none {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-disabled);
+}
 .customer {
+  display: block;
   min-width: 120px;
-  max-width: 180px;
-}
-:deep(.row--selected) {
-  background: rgba(var(--v-theme-primary), 0.08);
-}
-:deep(.row--clickable) {
-  cursor: pointer;
+  max-width: 200px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
 }
 </style>

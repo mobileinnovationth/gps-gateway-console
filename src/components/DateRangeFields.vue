@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
 import { computed, watch } from "vue";
+import { VCol } from "vuetify/components";
 import { useI18n } from "vue-i18n";
 import DateTimePicker from "@/components/DateTimePicker.vue";
 import { INPUT_DISPLAY_FORMAT, toInputDate } from "@/utils/format";
 
 const from = defineModel<string>("from", { required: true });
 const to = defineModel<string>("to", { required: true });
-const props = defineProps<{ min?: string; max?: string; maxHours?: number }>();
+const props = defineProps<{
+  min?: string;
+  max?: string;
+  maxHours?: number;
+  /** Design layout: labels above the fields, and no v-col (the parent places the two fields) */
+  stacked?: boolean;
+}>();
+const colIs = computed(() => (props.stacked ? "div" : VCol));
+const colAttrs = computed(() => (props.stacked ? {} : { cols: 12, sm: 6, md: 3, lg: 2 }));
 
 // "To" may not go past from + maxHours (or the overall max, whichever is earlier)
 const toMax = computed(() => {
@@ -50,7 +59,7 @@ watch(from, (f) => {
 </script>
 
 <template>
-  <v-col cols="12" sm="6" md="3" lg="2">
+  <component :is="colIs" v-bind="colAttrs" class="gw-date-range__field">
     <DateTimePicker
       :model-value="from"
       @update:model-value="pickFrom"
@@ -59,9 +68,10 @@ watch(from, (f) => {
       :max="max"
       day-time="00:00"
       required
+      :stacked="stacked"
     />
-  </v-col>
-  <v-col cols="12" sm="6" md="3" lg="2">
+  </component>
+  <component :is="colIs" v-bind="colAttrs" class="gw-date-range__field">
     <DateTimePicker
       v-model="to"
       :label="$t('common.to')"
@@ -69,6 +79,7 @@ watch(from, (f) => {
       :max="toMax"
       day-time="23:59"
       required
+      :stacked="stacked"
     />
-  </v-col>
+  </component>
 </template>

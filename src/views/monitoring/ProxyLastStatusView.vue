@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   destinationApi,
@@ -10,18 +10,24 @@ import {
   type ProxyLastStatus,
   type ProxyLastStatusSummary,
 } from "@/api";
+import AutoRefreshControl from "@/components/ui/AutoRefreshControl.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SearchInput from "@/components/ui/SearchInput.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatCard from "@/components/ui/StatCard.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useLoader } from "@/composables/useLoader";
-import { usePageActive } from "@/composables/usePageActive";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import { downloadExcel, exportColumns, orDash } from "@/utils/format";
-import {
-  agoText,
-  durationText,
-  PROXY_STATE_COLOR,
-  proxyLineState,
-  secondsSince,
-} from "./lastStatus";
+import { agoText, durationText, proxyLineState, secondsSince } from "./lastStatus";
 import ProxyLastStatusDrawer from "./ProxyLastStatusDrawer.vue";
 
 type StatFilter = "ALL" | ProxyLastState;
@@ -36,7 +42,22 @@ const PAGE_SIZE = 50;
 const DEFAULT_LAG_MIN = 10;
 
 const STATES: ProxyLastState[] = ["SENT", "PENDING", "LAG", "FAILED", "NEVER"];
-const STATE_COLOR = PROXY_STATE_COLOR;
+const STATE_TONE: Record<ProxyLastState, BadgeTone> = {
+  SENT: "success",
+  PENDING: "warning",
+  LAG: "danger",
+  FAILED: "danger",
+  NEVER: "neutral",
+};
+/** Number color of each summary card; "danger" is styled here (StatCard has no red tone) */
+const STAT_TONE: Record<StatFilter, "default" | "success" | "warning" | "danger"> = {
+  ALL: "default",
+  SENT: "success",
+  PENDING: "warning",
+  LAG: "danger",
+  FAILED: "danger",
+  NEVER: "default",
+};
 
 const headers = [
   { title: "proxyLastStatus.col.device", key: "serialNo" },
@@ -69,6 +90,7 @@ const exportHeaders = [
 const { t } = useI18n();
 const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
+const heading = usePageHeading();
 
 const destinations = ref<DestinationSelect[]>([]);
 const destination = ref<DestinationSelect>();
@@ -92,34 +114,28 @@ const dateOnly = (v: string | null | undefined) => {
 
 /** tmType of the line (from the row, else the selected destination), plus typeLocation when it differs */
 const lineTypes = (r: { tmType?: string; typeLocation?: string }) =>
-  [
-    ...new Set(
-      [r.tmType || destination.value?.tmType, r.typeLocation].filter(Boolean),
-    ),
-  ].join(" · ");
+  [...new Set([r.tmType || destination.value?.tmType, r.typeLocation].filter(Boolean))].join(" · ");
 
 // Grouped by proxyCode, then line (the API does not sort)
 const destinationItems = computed(() =>
   [...destinations.value]
     .sort((a, b) => a.proxyCode.localeCompare(b.proxyCode) || a.tmId - b.tmId)
-    .map((d) => ({
-      value: d,
-      title: t("proxyLastStatus.destinationOption", {
-        code: d.proxyCode,
-        type: d.tmType,
-        tmId: d.tmId,
-        at: timeMs(d.lastsentAt),
-      }),
-    })),
+    .map((d) => {
+      const args = { code: d.proxyCode, type: d.tmType, tmId: d.tmId, at: timeMs(d.lastsentAt) };
+      return {
+        value: d,
+        title: d.lastsentAt
+          ? t("proxyLastStatus.destinationOption", args)
+          : t("proxyLastStatus.destinationOptionNever", args),
+      };
+    }),
 );
 
 async function load() {
-  countdown.value = interval.value;
+  reset();
   if (!destination.value) return;
   const { proxyCode, tmId } = destination.value;
-  const res = await run(() =>
-    deviceApi.proxyLastStatus({ proxycode: proxyCode, tmId }),
-  );
+  const res = await run(() => deviceApi.proxyLastStatus({ proxycode: proxyCode, tmId }));
   if (!res) return;
   raw.value = res.data ?? [];
   summary.value = res.summary;
@@ -136,114 +152,71 @@ onMounted(async () => {
   destinations.value = (await run(destinationApi.list)) ?? [];
 });
 
-// Auto refresh: tick every second, reload when the countdown hits 0.
-// Paused while loading, with no destination, or when the page / tab is hidden.
-const interval = ref(60);
-const intervals = computed(() => [
-  { title: t("proxyLastStatus.interval.off"), value: 0 },
-  { title: t("proxyLastStatus.interval.s30"), value: 30 },
-  { title: t("proxyLastStatus.interval.m1"), value: 60 },
-  { title: t("proxyLastStatus.interval.m5"), value: 300 },
-]);
-const intervalText = computed(
-  () => intervals.value.find((i) => i.value === interval.value)?.title ?? "",
-);
-const countdown = ref(interval.value);
-/** Time left until the next auto refresh as m:ss, e.g. 0:42 / 4:59 */
-const countdownText = computed(() => {
-  const s = Math.max(0, countdown.value);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+// Auto refresh (every minute by default), only once a destination is chosen.
+// Paused while loading or when the page / tab is hidden; `now` keeps the "x ago" texts fresh.
+const { interval, countdown, now, reset } = useAutoRefresh(load, {
+  loading,
+  enabled: () => !!destination.value,
 });
-// API refresh only while the page is in use (current tab, browser tab visible,
-// user not idle); coming back after a pause refreshes at once
-const { active } = usePageActive(() => (countdown.value = 1));
-/** Ticks every second so the "x ago" texts stay fresh (no API call) */
-const now = ref(Date.now());
-let timer: ReturnType<typeof setInterval> | undefined;
-
-onMounted(() => {
-  timer = setInterval(() => {
-    if (document.hidden) return;
-    now.value = Date.now();
-    if (!active.value) return;
-    if (!interval.value || !destination.value || loading.value) return;
-    if (--countdown.value <= 0) load();
-  }, 1000);
-});
-onUnmounted(() => clearInterval(timer));
-watch(interval, (v) => (countdown.value = v));
 
 const lagMin = computed(() => summary.value?.lagMinutes ?? DEFAULT_LAG_MIN);
 
 // status / lagSec come from the API; worked out here when it doesn't send them
-const rows = computed<Row[]>(() =>
-  raw.value.map((r) => ({ ...r, ...proxyLineState(r, lagMin.value) })),
-);
+const rows = computed<Row[]>(() => raw.value.map((r) => ({ ...r, ...proxyLineState(r, lagMin.value) })));
 
 // Detail drawer. Kept by key so an auto refresh updates the open row.
 const drawer = ref(false);
 const selectedKey = ref("");
 const rowKey = (r: ProxyLastStatus) => `${r.serialNo}|${r.tmId}`;
-const selected = computed(() =>
-  rows.value.find((r) => rowKey(r) === selectedKey.value),
-);
+const selected = computed(() => rows.value.find((r) => rowKey(r) === selectedKey.value));
 function openRow(r: Row) {
   selectedKey.value = rowKey(r);
   drawer.value = true;
 }
 
-const categories = computed(() =>
-  [...new Set(rows.value.map((r) => r.categoryId).filter(Boolean))].sort(),
-);
+const categories = computed(() => [...new Set(rows.value.map((r) => r.categoryId).filter(Boolean))].sort());
+const categoryOptions = computed(() => [
+  { value: "ALL", label: t("proxyLastStatus.allCategories") },
+  ...categories.value.map((c) => ({ value: c, label: c })),
+]);
 // Models offered for the chosen category only
 const models = computed(() =>
   [
     ...new Set(
       rows.value
-        .filter(
-          (r) => category.value === "ALL" || r.categoryId === category.value,
-        )
+        .filter((r) => category.value === "ALL" || r.categoryId === category.value)
         .map((r) => r.gpsModelName)
         .filter(Boolean),
     ),
   ].sort(),
 );
+const modelItems = computed(() => [
+  { title: t("proxyLastStatus.allModels"), value: null },
+  ...models.value.map((m) => ({ title: m, value: m })),
+]);
 watch(models, (list) => {
   if (model.value && !list.includes(model.value)) model.value = null;
 });
 
 const query = computed(() => (q.value ?? "").trim().toLowerCase());
-const filtered = computed(
-  () => !!query.value || category.value !== "ALL" || !!model.value,
-);
+const filtered = computed(() => !!query.value || category.value !== "ALL" || !!model.value);
 // Rows matching search / category / model; the stat cards count these
 const base = computed(() =>
   rows.value.filter(
     (r) =>
       (category.value === "ALL" || r.categoryId === category.value) &&
       (!model.value || r.gpsModelName === model.value) &&
-      (!query.value ||
-        [r.serialNo, r.plateNo, r.customerName].some((v) =>
-          v?.toLowerCase().includes(query.value),
-        )),
+      (!query.value || [r.serialNo, r.plateNo, r.customerName].some((v) => v?.toLowerCase().includes(query.value))),
   ),
 );
-const shown = computed(() =>
-  stat.value === "ALL"
-    ? base.value
-    : base.value.filter((r) => r.state === stat.value),
-);
+const shown = computed(() => (stat.value === "ALL" ? base.value : base.value.filter((r) => r.state === stat.value)));
 watch([q, category, model, stat], () => (page.value = 1));
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(shown.value.length / PAGE_SIZE)),
-);
 
 // Counts come from the API summary; with filters they are counted here
 const counts = computed(() => {
   // Any field the API leaves out is counted here instead
   const s = filtered.value ? undefined : summary.value;
-  const by = (st: ProxyLastState) =>
-    base.value.filter((r) => r.state === st).length;
+  const by = (st: ProxyLastState) => base.value.filter((r) => r.state === st).length;
   return {
     ALL: s?.total ?? base.value.length,
     SENT: s?.sent ?? by("SENT"),
@@ -260,9 +233,29 @@ const stats = computed(() =>
     label: t(`proxyLastStatus.stat.${key}`),
     sub: t(`proxyLastStatus.stat.${key}Sub`, { min: lagMin.value }),
     value: counts.value[key],
-    color: key === "ALL" || key === "NEVER" ? undefined : STATE_COLOR[key],
+    tone: STAT_TONE[key],
   })),
 );
+/** Clicking the pressed card again shows all */
+function pickStat(key: StatFilter) {
+  stat.value = stat.value === key ? "ALL" : key;
+}
+
+/** Destination lines that are not "location" only send on events */
+const eventLineType = computed(() => {
+  const type = destination.value?.tmType;
+  return type && type.toLowerCase() !== "location" ? type : "";
+});
+
+const noDataText = computed(() =>
+  !destination.value
+    ? t("proxyLastStatus.pickDestination")
+    : rows.value.length
+      ? t("proxyLastStatus.noMatch")
+      : t("proxyLastStatus.noDevices"),
+);
+
+const tableHeaders = computed(() => headers.map((h) => ({ ...h, title: tr(h.title) })));
 
 function sentCaption(r: Row) {
   const sec = secondsSince(r.sentTime, now.value);
@@ -296,327 +289,256 @@ async function exportExcel() {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <div class="d-flex flex-wrap align-center ga-3">
-      <p class="text-medium-emphasis mb-0 flex-grow-1">
-        {{ t("proxyLastStatus.subtitle") }}
-      </p>
-      <span class="text-body-2 text-medium-emphasis">
-        <template v-if="loadedAt">
-          {{ t("proxyLastStatus.updated", { at: loadedAt }) }} ·
-        </template>
-        <template v-if="interval">
-          {{ t("proxyLastStatus.autoEvery", { every: intervalText }) }} ·
-          <span class="font-weight-bold text-high-emphasis tabular">{{
-            t("proxyLastStatus.nextIn", { time: countdownText })
-          }}</span>
-        </template>
-        <template v-else>{{ t("proxyLastStatus.autoOff") }}</template>
-      </span>
-      <v-select
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("proxyLastStatus.subtitle") }}</template>
+    <template #actions>
+      <AutoRefreshControl
         v-model="interval"
-        :items="intervals"
-        density="compact"
-        hide-details
-        class="interval"
-      />
-      <v-btn
-        variant="outlined"
-        height="40"
+        :updated-at="loadedAt"
+        :countdown="countdown"
         :loading="loading"
         :disabled="!destination"
-        @click="load"
-      >
-        {{ t("common.refresh") }}
-      </v-btn>
-    </div>
+        @refresh="load"
+      />
+    </template>
+  </PageHeader>
 
-    <v-card>
-      <v-card-text>
-        <div class="text-body-2 mb-1">
-          {{ t("proxyLastStatus.destination") }} *
+  <div class="page-stack">
+    <BaseCard :label="t('proxyLastStatus.destinationSection')">
+      <div class="dest-card">
+        <div class="dest-row">
+          <FormField :label="t('proxyLastStatus.destination')" required class="dest-field">
+            <v-select
+              v-model="destination"
+              :items="destinationItems"
+              :placeholder="t('proxyLastStatus.pickDestination')"
+              class="gw-field"
+              density="compact"
+              variant="outlined"
+              hide-details
+              @update:model-value="onDestination"
+            />
+          </FormField>
+          <BaseButton variant="primary" :loading="loading" :disabled="!destination" @click="load">
+            {{ t("common.search") }}
+          </BaseButton>
         </div>
-        <div class="d-flex flex-wrap ga-3">
-          <v-select
-            v-model="destination"
-            :items="destinationItems"
-            :placeholder="t('proxyLastStatus.pickDestination')"
-            density="compact"
-            hide-details
-            class="destination"
-            @update:model-value="onDestination"
-          />
-          <v-btn
-            color="primary"
-            height="40"
-            :loading="loading"
-            :disabled="!destination"
-            @click="load"
-          >
-            {{ t("common.find") }}
-          </v-btn>
-        </div>
-        <div class="text-caption text-medium-emphasis mt-3">
-          {{ t("proxyLastStatus.hint") }}
-        </div>
-      </v-card-text>
-    </v-card>
+        <p class="gw-footnote">{{ t("proxyLastStatus.hint") }}</p>
+      </div>
+    </BaseCard>
 
-    <div class="stats">
-      <v-card
+    <div role="group" :aria-label="t('proxyLastStatus.summary')" class="stats">
+      <StatCard
         v-for="s in stats"
         :key="s.key"
-        class="stat"
-        :class="{ 'stat--active': stat === s.key }"
-        @click="stat = s.key"
-      >
-        <v-card-text>
-          <div class="text-body-2 text-medium-emphasis">{{ s.label }}</div>
-          <div
-            class="text-h4 font-weight-bold tabular my-2"
-            :class="s.color && `text-${s.color}`"
-          >
-            {{ s.value.toLocaleString() }}
-          </div>
-          <div class="text-caption text-medium-emphasis">{{ s.sub }}</div>
-        </v-card-text>
-      </v-card>
+        :label="s.label"
+        :value="s.value"
+        :sub="s.sub"
+        :tone="s.tone"
+        :pressed="stat === s.key"
+        large
+        @click="pickStat(s.key)"
+      />
     </div>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="end">
-          <v-col cols="12" md="5">
-            <div class="text-body-2 mb-1">{{ t("lastStatus.search") }}</div>
-            <v-text-field
-              v-model="q"
-              :placeholder="t('lastStatus.searchPlaceholder')"
-              prepend-inner-icon="mdi-magnify"
-              density="compact"
-              clearable
-              hide-details
-            />
-          </v-col>
-          <v-col cols="12" sm="auto">
-            <div class="text-body-2 mb-1">{{ t("lastStatus.category") }}</div>
-            <v-btn-toggle
-              v-model="category"
-              mandatory
-              class="segmented"
-              :aria-label="t('lastStatus.category')"
-            >
-              <v-btn value="ALL" variant="text">{{
-                t("lastStatus.allCategories")
-              }}</v-btn>
-              <v-btn
-                v-for="c in categories"
-                :key="c"
-                :value="c"
-                variant="text"
-                >{{ c }}</v-btn
-              >
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" sm>
-            <div class="text-body-2 mb-1">{{ t("lastStatus.gpsModel") }}</div>
-            <v-select
-              v-model="model"
-              :items="[
-                { title: t('lastStatus.allModels'), value: null },
-                ...models.map((m) => ({ title: m, value: m })),
-              ]"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-        </v-row>
-      </v-card-text>
-    </v-card>
-
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="text-body-2">
-          <i18n-t keypath="proxyLastStatus.info" scope="global">
-            <template #shown
-              ><b>{{ shown.length.toLocaleString() }}</b></template
-            >
-            <template #total>{{ counts.ALL.toLocaleString() }}</template>
-          </i18n-t>
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <div class="toolbar">
+          <span>
+            <i18n-t keypath="proxyLastStatus.info" scope="global">
+              <template #shown>
+                <strong>{{ shown.length.toLocaleString() }}</strong>
+              </template>
+              <template #total>{{ counts.ALL.toLocaleString() }}</template>
+            </i18n-t>
+          </span>
+          <SearchInput
+            v-model="q"
+            :label="t('proxyLastStatus.searchLabel')"
+            :placeholder="t('proxyLastStatus.searchPlaceholder')"
+            class="gw-field--sm toolbar__search"
+          />
+          <SegmentedFilter
+            v-if="categories.length"
+            v-model="category"
+            :options="categoryOptions"
+            :label="t('proxyLastStatus.category')"
+          />
+          <v-select
+            v-model="model"
+            :items="modelItems"
+            :aria-label="t('proxyLastStatus.gpsModel')"
+            class="gw-field gw-field--sm toolbar__model"
+            density="compact"
+            variant="outlined"
+            hide-details
+          />
         </div>
-        <v-spacer />
-        <v-btn
+        <BaseButton
           v-if="can('export')"
-          variant="outlined"
-          prepend-icon="mdi-microsoft-excel"
+          size="xs"
+          icon="mdi-microsoft-excel"
           :disabled="!shown.length"
           :loading="exporting"
           @click="exportExcel"
         >
-          {{ t("common.export") }}
-        </v-btn>
-      </v-card-text>
+          {{ t("common.exportExcel") }}
+        </BaseButton>
+      </template>
 
-      <v-card-text v-if="error" class="pt-0">
-        <v-alert type="error" variant="tonal" density="compact">{{
-          error
-        }}</v-alert>
-      </v-card-text>
+      <NoticeBox v-if="eventLineType" tone="info" class="strip">
+        {{ t("proxyLastStatus.eventLine", { types: eventLineType }) }}
+      </NoticeBox>
+      <NoticeBox v-if="error" tone="danger" class="strip">{{ error }}</NoticeBox>
 
-      <v-data-table
+      <DataTable
         v-model:page="page"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+        :headers="tableHeaders"
         :items="shown"
+        :item-value="rowKey"
         :items-per-page="PAGE_SIZE"
+        :selected="drawer ? selectedKey : undefined"
         :loading="loading"
-        :no-data-text="
-          destination
-            ? t('proxyLastStatus.noData')
-            : t('proxyLastStatus.pickDestination')
-        "
-        density="comfortable"
-        class="rows"
-        hide-default-footer
+        :no-data-text="noDataText"
+        :min-width="1040"
+        small-headers
       >
+        <template #footer-info>{{ t("proxyLastStatus.page", { page, size: PAGE_SIZE }) }}</template>
         <template #item.serialNo="{ item }">
-          <div class="font-mono text-no-wrap">{{ item.serialNo }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ orDash(item.plateNo) }} · {{ orDash(item.gpsModelName) }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.serialNo }}</span>
+          <span class="cell-sub nowrap">{{ orDash(item.plateNo) }} · {{ orDash(item.gpsModelName) }}</span>
         </template>
         <template #item.proxyCode="{ item }">
-          <div class="font-mono text-no-wrap">
-            {{ item.proxyCode }} #{{ item.tmId }}
-          </div>
-          <div v-if="lineTypes(item)" class="text-caption text-medium-emphasis">
-            {{ lineTypes(item) }}
-          </div>
+          <span class="font-mono mono-sm nowrap">{{ item.proxyCode }} #{{ item.tmId }}</span>
+          <span v-if="lineTypes(item)" class="cell-sub nowrap">{{ lineTypes(item) }}</span>
         </template>
         <template #item.recordTime="{ value }">
           <template v-if="value">
-            <div class="text-no-wrap">{{ dateOnly(value) }}</div>
-            <div class="text-caption text-medium-emphasis">
-              {{ timeMs(value) }}
-            </div>
+            <span class="nowrap tabular">{{ dateOnly(value) }}</span>
+            <span class="cell-sub nowrap tabular">{{ timeMs(value) }}</span>
           </template>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="faint">—</span>
         </template>
         <template #item.sentTime="{ item }">
           <template v-if="item.sentTime">
-            <div class="text-no-wrap">{{ dateOnly(item.sentTime) }}</div>
-            <div class="text-caption text-medium-emphasis text-no-wrap">
-              {{ sentCaption(item) }}
-            </div>
+            <span class="nowrap tabular">{{ dateOnly(item.sentTime) }}</span>
+            <span class="cell-sub nowrap tabular">{{ sentCaption(item as Row) }}</span>
           </template>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="faint">—</span>
         </template>
         <template #item.lag="{ item }">
-          <span
-            v-if="item.isEvent"
-            class="text-body-2 text-medium-emphasis text-no-wrap"
-          >
-            {{ t("proxyLastStatus.byEvent") }}
-          </span>
-          <v-chip
-            v-else-if="item.lag"
-            size="small"
-            variant="tonal"
-            :color="item.state === 'LAG' ? 'error' : 'warning'"
-            class="font-weight-bold"
-          >
+          <span v-if="item.isEvent" class="lag-note nowrap">{{ t("proxyLastStatus.byEvent") }}</span>
+          <StatusBadge v-else-if="item.lag" :tone="item.state === 'LAG' ? 'danger' : 'warning'">
             {{ durationText(item.lag) }}
-          </v-chip>
-          <span v-else-if="item.lag === 0" class="text-body-2 text-success">
+          </StatusBadge>
+          <span v-else-if="item.lag === 0" class="lag-note lag-note--ok nowrap">
             {{ t("proxyLastStatus.noLag") }}
           </span>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="faint">—</span>
         </template>
-        <template #item.state="{ value }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="STATE_COLOR[value as ProxyLastState]"
-            class="text-no-wrap"
-          >
-            {{ t(`proxyLastStatus.status.${value}`) }}
-          </v-chip>
+        <template #item.state="{ item }">
+          <StatusBadge :tone="STATE_TONE[(item as Row).state]">
+            {{ t(`proxyLastStatus.status.${item.state}`) }}
+          </StatusBadge>
         </template>
         <template #item.sentMsgReply="{ value }">
-          <div class="font-mono text-body-2 reply">{{ orDash(value) }}</div>
+          <span class="font-mono reply" :title="value || undefined">{{ orDash(value) }}</span>
         </template>
         <template #item.view="{ item }">
-          <v-btn
-            size="small"
-            variant="outlined"
-            :title="t('proxyLastStatus.viewTitle')"
-            @click="openRow(item)"
+          <BaseButton
+            size="xs"
+            :aria-label="`${t('proxyLastStatus.viewTitle')} ${item.serialNo} #${item.tmId}`"
+            @click="openRow(item as Row)"
           >
             {{ t("proxyLastStatus.view") }}
-          </v-btn>
+          </BaseButton>
         </template>
-      </v-data-table>
+      </DataTable>
+    </BaseCard>
 
-      <v-divider />
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <span class="text-body-2 text-medium-emphasis">
-          {{ t("proxyLastStatus.page", { page, size: PAGE_SIZE }) }}
-        </span>
-        <v-spacer />
-        <v-pagination
-          v-model="page"
-          :length="pageCount"
-          :total-visible="7"
-          density="comfortable"
-          variant="outlined"
-          active-color="primary"
-          size="small"
-        />
-      </v-card-text>
-    </v-card>
+    <p class="gw-footnote">{{ t("proxyLastStatus.footnote", { min: lagMin }) }}</p>
 
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("proxyLastStatus.footnote", { min: lagMin }) }}
-    </p>
-
-    <ProxyLastStatusDrawer
-      v-model="drawer"
-      :row="selected"
-      :lag-min="lagMin"
-      :now="now"
-      :loaded-at="loadedAt"
-    />
+    <ProxyLastStatusDrawer v-model="drawer" :row="selected" :lag-min="lagMin" :now="now" :loaded-at="loadedAt" />
   </div>
 </template>
 
 <style scoped>
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.dest-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-3);
+}
+.dest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gw-space-3);
+}
+.dest-field {
+  flex: 0 1 460px;
+  min-width: 260px;
+}
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--gw-space-3);
 }
-.stat {
-  border: 2px solid transparent;
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gw-space-3);
 }
-.stat--active {
-  border-color: rgb(var(--v-theme-primary));
+.toolbar__search {
+  flex: 0 1 240px;
+  min-width: 180px;
+}
+.toolbar__model {
+  flex: 0 1 180px;
+  min-width: 150px;
+}
+/* Full-width strip between the toolbar and the table */
+.page-stack .strip {
+  padding: var(--gw-space-2) var(--gw-space-4);
+  border-radius: 0;
+  font-size: var(--gw-font-size-xs);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.mono-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
 }
 .tabular {
   font-variant-numeric: tabular-nums;
 }
-.interval {
-  flex: 0 0 120px;
+.faint {
+  color: var(--gw-disabled);
 }
-.destination {
-  flex: 0 1 480px;
-  min-width: 260px;
+.lag-note {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+.lag-note--ok {
+  color: var(--gw-badge-success-fg);
 }
 .reply {
-  max-width: 280px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.rows :deep(td) {
-  vertical-align: top;
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
 }
 </style>

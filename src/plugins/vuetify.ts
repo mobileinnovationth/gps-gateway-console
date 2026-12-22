@@ -1,5 +1,6 @@
 import "@mdi/font/css/materialdesignicons.css";
 import "vuetify/styles";
+import "@/styles/tokens.css";
 import "@/styles/app.css";
 import { createVuetify } from "vuetify";
 import { createVueI18nAdapter } from "vuetify/locale/adapters/vue-i18n";
@@ -7,7 +8,7 @@ import { useI18n } from "vue-i18n";
 import { i18n } from "@/i18n";
 import Color from "vuetify/directives/color";
 
-// Colors follow the Device Management design reference
+// Colors follow the Device Management design reference; keep in step with styles/tokens.css
 export default createVuetify({
   // The adapter is typed for an untyped i18n instance
   locale: { adapter: createVueI18nAdapter({ i18n: i18n as never, useI18n }) },

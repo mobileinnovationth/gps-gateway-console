@@ -2,7 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { deviceApi, type RegisterAction, type RegistrationInfo } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseDialog from "@/components/ui/BaseDialog.vue";
+import FormField from "@/components/ui/FormField.vue";
 import { formatDateTime } from "@/utils/format";
+import { isFormField, isPrimitive, loadRegisterInfo, registerBase } from "./assign";
 
 export interface RegisterRequest {
   mId: number;
@@ -18,8 +22,8 @@ interface FormData {
   /** Registration details, read-only */
   auto: { label: string; value: string }[];
   /** Editable fields: from the last payload, else the destination's defaults */
-  form: { key: string; value: string }[];
-  /** Last payload + defaults; edited values are written over it when sending */
+  form: { key: string; value: string; required: boolean }[];
+  /** Defaults + last payload + system data; edited values are written over it when sending */
   base: Record<string, unknown>;
 }
 
@@ -30,27 +34,39 @@ const { t } = useI18n();
 const data = ref<FormData>();
 const values = ref<Record<string, string>>({});
 
-const isPrimitive = (v: unknown) => v == null || ["string", "number", "boolean"].includes(typeof v);
+const showValue = (v: unknown) =>
+  v == null || v === "" ? "-" : String(isPrimitive(v) ? formatDateTime(v) : JSON.stringify(v));
 
-function toFormData(info: RegistrationInfo): FormData {
-  // The popup fills from the payload first; fields missing there use the defaults
-  const base = { ...(info.defaults ?? {}), ...(info.payload ?? {}) };
-  const show = (v: unknown) => (v == null || v === "" ? "-" : String(isPrimitive(v) ? formatDateTime(v) : JSON.stringify(v)));
-  const auto = [
-    { label: "mId", value: String(info.mId) },
-    { label: "registered", value: String(!!info.registered) },
-    { label: "regRef", value: show(info.regRef) },
-    { label: "lastAction", value: show(info.lastAction) },
-    { label: "registeredAt", value: `${show(info.registeredAt)} · ${show(info.registeredBy)}` },
-    { label: "updatedAt", value: `${show(info.updatedAt)} · ${show(info.updatedBy)}` },
-    // Nested values are sent unchanged, so they are only shown
-    ...Object.entries(base)
-      .filter(([, v]) => !isPrimitive(v))
-      .map(([k, v]) => ({ label: k, value: show(v) })),
-  ];
-  const form = Object.entries(base)
-    .filter(([, v]) => isPrimitive(v))
-    .map(([key, v]) => ({ key, value: v == null ? "" : String(v) }));
+/**
+ * Fields the user fills are the destination's config fields (`defaults`), filled from the last
+ * payload when it has them. Everything else in the payload came from the system: shown, not edited.
+ * REMOVE edits nothing and shows the whole registration.
+ */
+function toFormData(info: RegistrationInfo, action: RegisterAction): FormData {
+  const base = registerBase(info);
+  const editable = (k: string) => action !== "REMOVE" && isFormField(info, k);
+  const required = new Set(info.required ?? []);
+  const form = Object.keys(base)
+    .filter(editable)
+    .map((key) => ({ key, value: base[key] == null ? "" : String(base[key]), required: required.has(key) }));
+  // REMOVE shows the registered data that identifies the device (not the fields the user filled);
+  // otherwise the system's data first, then the rest
+  const shown =
+    action === "REMOVE"
+      ? Object.entries(info.payload ?? {}).filter(([k]) => !(k in (info.defaults ?? {})))
+      : [...Object.entries(info.system ?? {}), ...Object.entries(base).filter(([k]) => !(k in (info.system ?? {})))].filter(
+          ([k]) => !editable(k),
+        );
+  let auto = shown.map(([label, v]) => ({ label, value: showValue(v) }));
+  // Nothing registered yet: show what the system knows about the registration instead
+  if (!auto.length) {
+    auto = [
+      { label: "mId", value: String(info.mId) },
+      { label: "registered", value: String(!!info.registered) },
+      { label: "regRef", value: showValue(info.regRef) },
+      { label: "lastAction", value: showValue(info.lastAction) },
+    ];
+  }
   return { auto, form, base };
 }
 
@@ -82,9 +98,7 @@ watch(
     if (!r) return;
     loading.value = true;
     try {
-      const d = toFormData(await deviceApi.registerInfo(r.fromMId ?? r.mId, r.proxyCode));
-      // REMOVE sends the registered data only
-      if (r.action === "REMOVE") d.form = [];
+      const d = toFormData(await loadRegisterInfo(r.mId, r.proxyCode, r.fromMId), r.action);
       data.value = d;
       values.value = Object.fromEntries(d.form.map((f) => [f.key, f.value]));
     } catch (e) {
@@ -96,8 +110,9 @@ watch(
 );
 
 const action = computed(() => props.request?.action ?? "ADD");
-// The API does not mark required fields, so any loaded form can be sent
-const valid = computed(() => !!data.value);
+const valid = computed(
+  () => !!data.value && data.value.form.every((f) => !f.required || !!values.value[f.key]?.trim()),
+);
 
 async function confirm() {
   const r = props.request;
@@ -121,101 +136,133 @@ async function confirm() {
 </script>
 
 <template>
-  <v-dialog :model-value="!!request" max-width="600" persistent>
-    <v-card v-if="request">
-      <v-card-item class="border-b">
-        <v-card-title>{{ request.action }} · {{ request.proxyCode }}</v-card-title>
-        <v-card-subtitle class="text-wrap">{{ t(`assign.dialog.sub.${action}`) }}</v-card-subtitle>
-        <div v-if="request.newSerial" class="text-caption font-weight-bold text-primary mt-1">
-          {{ t("assign.dialog.dupNote", { serial: request.newSerial }) }}
+  <BaseDialog
+    :open="!!request"
+    :title="request ? `${request.action} · ${request.proxyCode}` : ''"
+    :subtitle="t(`assign.dialog.sub.${action}`)"
+    @close="emit('cancel')"
+  >
+    <template v-if="request?.newSerial" #note>
+      <p class="dup-note">{{ t("assign.dialog.dupNote", { serial: request.newSerial }) }}</p>
+    </template>
+
+    <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('common.loading')" />
+    <v-alert v-if="loadError" type="error" density="compact">{{ loadError }}</v-alert>
+
+    <template v-if="data">
+      <div class="sub-title">
+        {{ action === "REMOVE" ? t("assign.dialog.autoTitleRemove") : t("assign.dialog.autoTitle") }}
+      </div>
+      <dl class="auto-grid">
+        <div v-for="a in data.auto" :key="a.label" class="auto-grid__item">
+          <dt>{{ a.label }}</dt>
+          <dd class="font-mono">{{ a.value }}</dd>
         </div>
-        <template #append>
-          <v-btn icon="mdi-close" variant="tonal" size="small" :aria-label="t('common.close')" @click="emit('cancel')" />
-        </template>
-      </v-card-item>
+      </dl>
 
-      <v-card-text class="d-flex flex-column ga-3">
-        <v-progress-linear v-if="loading" indeterminate color="primary" />
-        <v-alert v-if="loadError" type="error" variant="tonal" density="compact">{{ loadError }}</v-alert>
+      <template v-if="data.form.length">
+        <div class="sub-title">
+          {{ t("assign.dialog.formTitle") }}
+          <span class="sub-title__hint">· {{ t("assign.dialog.formHint") }}</span>
+        </div>
+        <div class="form-grid">
+          <FormField v-for="f in data.form" :key="f.key" :label="f.key" :required="f.required">
+            <v-text-field v-model="values[f.key]" class="gw-field" density="compact" hide-details />
+          </FormField>
+        </div>
+      </template>
+      <div v-else class="info-box">
+        {{ action === "REMOVE" ? t("assign.dialog.noFormRemove") : t("assign.dialog.noForm") }}
+      </div>
+    </template>
 
-        <template v-if="data">
-          <div class="text-body-2 font-weight-bold text-medium-emphasis">
-            {{ action === "REMOVE" ? t("assign.dialog.autoTitleRemove") : t("assign.dialog.autoTitle") }}
-          </div>
-          <div class="auto-grid">
-            <div v-for="a in data.auto" :key="a.label" class="min-w-0">
-              <div class="text-caption text-medium-emphasis">{{ a.label }}</div>
-              <div class="font-mono text-body-2 wrap-anywhere">{{ a.value }}</div>
-            </div>
-          </div>
+    <div v-if="saveError && request" class="error-box" role="alert">
+      <div class="error-box__code">REGISTER_{{ request.proxyCode }}_API_FAILED</div>
+      <div>{{ t("assign.dialog.failed") }}</div>
+      <div class="error-box__detail">{{ saveError }}</div>
+    </div>
 
-          <template v-if="data.form.length">
-            <div class="text-body-2 font-weight-bold text-medium-emphasis">
-              {{ t("assign.dialog.formTitle") }}
-              <span class="font-weight-regular">· {{ t("assign.dialog.formHint") }}</span>
-            </div>
-            <div class="form-grid">
-              <v-text-field
-                v-for="f in data.form"
-                :key="f.key"
-                v-model="values[f.key]"
-                :label="f.key"
-                density="comfortable"
-                hide-details
-              />
-            </div>
-          </template>
-          <v-alert v-else variant="tonal" density="compact" class="text-body-2">
-            {{ action === "REMOVE" ? t("assign.dialog.noFormRemove") : t("assign.dialog.noForm") }}
-          </v-alert>
-        </template>
-
-        <v-alert v-if="saveError" type="error" variant="tonal" density="compact">
-          <div class="font-weight-bold">REGISTER_{{ request.proxyCode }}_API_FAILED</div>
-          <div>{{ t("assign.dialog.failed") }}</div>
-          <div class="text-caption">{{ saveError }}</div>
-        </v-alert>
-      </v-card-text>
-
-      <v-card-actions class="border-t pa-4 ga-2">
-        <v-btn variant="outlined" size="large" class="flex-1-1" @click="emit('cancel')">{{ t("common.cancel") }}</v-btn>
-        <v-btn
-          variant="flat"
-          size="large"
-          class="flex-2-1"
-          :color="action === 'REMOVE' ? 'error' : 'primary'"
-          :disabled="!valid"
-          :loading="saving"
-          @click="confirm"
-        >
-          {{ t(`assign.dialog.ok.${action}`) }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+    <template #actions>
+      <BaseButton @click="emit('cancel')">{{ t("common.cancel") }}</BaseButton>
+      <BaseButton
+        :variant="action === 'REMOVE' ? 'danger' : 'primary'"
+        class="gw-dialog-btn--wide"
+        :disabled="!valid"
+        :loading="saving"
+        @click="confirm"
+      >
+        {{ t(`assign.dialog.ok.${action}`) }}
+      </BaseButton>
+    </template>
+  </BaseDialog>
 </template>
 
 <style scoped>
+.dup-note {
+  margin: 6px 0 0;
+  font-size: var(--gw-font-size-2xs);
+  font-weight: 600;
+  color: var(--gw-primary);
+}
+.sub-title {
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
+  color: var(--gw-text-2);
+}
+.sub-title__hint {
+  font-weight: 400;
+  color: var(--gw-text-3);
+}
 .auto-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgb(var(--v-theme-surface-soft));
+  gap: 6px var(--gw-space-3);
+  margin: 0;
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-xs);
+}
+.auto-grid__item {
+  min-width: 0;
+}
+.auto-grid dt {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.auto-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--gw-space-3);
 }
-.min-w-0 {
-  min-width: 0;
+.info-box {
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
 }
-.wrap-anywhere {
-  overflow-wrap: anywhere;
+.error-box {
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-danger-soft);
+  color: var(--gw-danger);
+  font-size: var(--gw-font-size-sm);
 }
-.flex-2-1 {
-  flex: 2 1 0;
+.error-box__code {
+  font-weight: 600;
+}
+.error-box__detail {
+  font-size: var(--gw-font-size-2xs);
+}
+@media (max-width: 480px) {
+  .auto-grid,
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { useDisplay } from "vuetify";
+import SideSheet from "@/components/ui/SideSheet.vue";
 import { dateTimeMs } from "./lastStatus";
 import { num, str, type GpsItem } from "./gpsHistory";
 
@@ -9,16 +9,8 @@ const props = defineProps<{ row?: GpsItem }>();
 const open = defineModel<boolean>({ default: false });
 
 const { t } = useI18n();
-const { smAndDown } = useDisplay();
 
-const title = computed(() => {
-  const r = props.row;
-  if (!r) return "";
-  const no = str(r.record_no);
-  return [dateTimeMs(str(r.recordTime)), no && `#${no}`]
-    .filter(Boolean)
-    .join(" · ");
-});
+const recordNo = computed(() => str(props.row?.record_no));
 const subtitle = computed(() =>
   [str(props.row?.serialNumber), str(props.row?.equipmentType)]
     .filter(Boolean)
@@ -34,61 +26,50 @@ const mapsUrl = computed(
 </script>
 
 <template>
-  <v-navigation-drawer
-    v-model="open"
-    location="right"
-    temporary
-    :width="smAndDown ? 360 : 720"
-  >
-    <template v-if="row">
-      <div class="d-flex align-start ga-2 pa-6 pb-2">
-        <div class="flex-grow-1 min-w-0">
-          <div class="text-h6 font-weight-bold">{{ title }}</div>
-          <div class="text-body-2 text-medium-emphasis">{{ subtitle }}</div>
-        </div>
-        <v-btn
-          icon="mdi-close"
-          variant="tonal"
-          size="small"
-          rounded="lg"
-          :aria-label="t('common.close')"
-          @click="open = false"
-        />
-      </div>
-
-      <div class="pa-6 pt-4 d-flex flex-column ga-5">
-        <section>
-          <div class="text-body-2 font-weight-bold mb-2">
-            {{ t("gpsHistory.raw") }}
-          </div>
-          <pre class="box font-mono text-body-2">{{ json }}</pre>
-        </section>
-
-        <a
-          v-if="lat != null && lon != null"
-          :href="mapsUrl"
-          target="_blank"
-          rel="noopener"
-          class="text-primary text-body-2"
-        >
-          {{ t("dltHistory.detail.openMap") }} ↗
-        </a>
-      </div>
+  <SideSheet v-model="open">
+    <template v-if="row" #title>
+      {{ dateTimeMs(str(row.recordTime)) }}<template v-if="recordNo">
+        · <span class="font-mono">#{{ recordNo }}</span></template>
     </template>
-  </v-navigation-drawer>
+    <template v-if="row && subtitle" #subtitle>{{ subtitle }}</template>
+
+    <template v-if="row">
+      <section>
+        <div class="raw-label">{{ t("gpsHistory.raw") }}</div>
+        <pre class="raw font-mono">{{ json }}</pre>
+      </section>
+
+      <a
+        v-if="lat != null && lon != null"
+        :href="mapsUrl"
+        target="_blank"
+        rel="noopener"
+        class="link"
+      >
+        {{ t("gpsHistory.openMap") }} ↗
+      </a>
+    </template>
+  </SideSheet>
 </template>
 
 <style scoped>
-.min-w-0 {
-  min-width: 0;
+.raw-label {
+  margin-bottom: 6px;
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
 }
-.box {
+.raw {
   margin: 0;
-  padding: 16px;
-  border-radius: 8px;
-  border: 1px solid rgb(var(--v-theme-input-border));
-  background: rgb(var(--v-theme-surface-soft));
+  padding: var(--gw-space-3);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-2xs);
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
+}
+.link {
+  font-size: var(--gw-font-size-sm);
 }
 </style>

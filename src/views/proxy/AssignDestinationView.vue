@@ -11,14 +11,20 @@ import {
   type ProxyDestination,
   type DevicesResponse,
 } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import FormField from "@/components/ui/FormField.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import AssignRegisterDialog, { type RegisterRequest } from "./AssignRegisterDialog.vue";
 import AssignDuplicateDialog from "./AssignDuplicateDialog.vue";
-import { KIND_COLOR, kindOf, supports, type Dest, type Kind } from "./assign";
+import { KIND_TONE, kindOf, supports, type Dest, type Kind } from "./assign";
 
 const { t } = useI18n();
 const route = useRoute();
 const { loading, error, run } = useLoader();
+const heading = usePageHeading();
 
 const master = ref<DeviceMasterResponse>();
 const info = ref<DestinationInfoResponse[]>([]);
@@ -248,232 +254,354 @@ const KINDS: Kind[] = ["api", "reg", "none"];
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("assign.subtitle") }}</p>
-    <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("assign.subtitle") }}</template>
+  </PageHeader>
+
+  <div class="assign">
+    <v-alert v-if="error" type="error" density="compact">{{ error }}</v-alert>
 
     <!-- 1. Device -->
-    <v-card variant="outlined" rounded="lg" class="section">
-      <v-card-text class="d-flex flex-column ga-4">
-        <div class="d-flex flex-wrap justify-space-between align-center ga-2">
-          <h2 class="text-subtitle-1 font-weight-bold">{{ t("assign.box") }}</h2>
-          <v-btn variant="outlined" prepend-icon="mdi-content-copy" :disabled="!active.length" @click="dupOpen = true">
-            {{ t("assign.dup.title") }}
-          </v-btn>
-        </div>
+    <section class="card" aria-labelledby="assign-box">
+      <div class="card__head">
+        <h2 id="assign-box" class="card__title">{{ t("assign.box") }}</h2>
+        <BaseButton size="sm" icon="mdi-content-copy" :disabled="!active.length" @click="dupOpen = true">
+          {{ t("assign.dup.title") }}
+        </BaseButton>
+      </div>
 
-        <div>
-          <div class="field-label">{{ t("col.serial") }}</div>
-          <div class="d-flex ga-2 align-start">
+      <div class="search-row">
+        <FormField :label="t('col.serial')" class="search-row__field">
+          <v-autocomplete
+            v-model="serialInput"
+            :items="serialOptions"
+            item-title="serialNo"
+            item-value="serialNo"
+            :custom-filter="filterDevice"
+            class="gw-field font-mono"
+            density="compact"
+            :error-messages="searchError"
+            hide-details="auto"
+            :loading="loading"
+            clearable
+            auto-select-first
+            @update:model-value="search"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :subtitle="`${item.raw.plateNo} · ${item.raw.GPSModelName}`" />
+            </template>
+          </v-autocomplete>
+        </FormField>
+        <BaseButton variant="outline-primary" class="search-row__btn" @click="search">{{ t("common.search") }}</BaseButton>
+      </div>
+
+      <template v-if="device">
+        <dl class="info-grid">
+          <div><dt>mId</dt><dd>{{ device.mId }}</dd></div>
+          <div><dt>{{ t("col.category") }}</dt><dd>{{ device.categoryId }}</dd></div>
+          <div><dt>{{ t("col.gpsModel") }}</dt><dd>{{ device.GPSModelName }}</dd></div>
+          <div><dt>{{ t("assign.sending") }}</dt><dd>{{ t("master.destCount", { n: active.length }) }}</dd></div>
+        </dl>
+
+        <div class="vehicle-grid">
+          <FormField :label="t('master.form.plateNo')">
+            <v-text-field v-model="vehicle.plateNo" class="gw-field" density="compact" hide-details />
+          </FormField>
+          <FormField :label="t('master.form.province')">
             <v-autocomplete
-              v-model="serialInput"
-              :items="serialOptions"
-              item-title="serialNo"
-              item-value="serialNo"
-              :custom-filter="filterDevice"
-              class="font-mono flex-1-1"
-              variant="outlined"
-              density="comfortable"
-              prepend-inner-icon="mdi-magnify"
-              :error-messages="searchError"
-              :loading="loading"
-              clearable
-              auto-select-first
-              @update:model-value="search"
-            >
-              <template #item="{ props: itemProps, item }">
-                <v-list-item v-bind="itemProps" :subtitle="`${item.raw.plateNo} · ${item.raw.GPSModelName}`" />
-              </template>
-            </v-autocomplete>
-            <v-btn variant="outlined" color="primary" height="48" class="font-weight-bold" @click="search">
-              {{ t("common.search") }}
-            </v-btn>
-          </div>
+              v-model="vehicle.provinceCode"
+              :items="master?.provinces ?? []"
+              item-title="provinceName"
+              item-value="provinceId"
+              class="gw-field"
+              density="compact"
+              hide-details
+            />
+          </FormField>
+          <FormField :label="t('master.form.chassis')">
+            <v-text-field v-model="vehicle.chassis" class="gw-field" density="compact" hide-details />
+          </FormField>
         </div>
-
-        <template v-if="device">
-          <div class="info-grid">
-            <div><div class="text-caption text-medium-emphasis">mId</div>{{ device.mId }}</div>
-            <div><div class="text-caption text-medium-emphasis">{{ t("col.category") }}</div>{{ device.categoryId }}</div>
-            <div><div class="text-caption text-medium-emphasis">{{ t("col.gpsModel") }}</div>{{ device.GPSModelName }}</div>
-            <div>
-              <div class="text-caption text-medium-emphasis">{{ t("assign.sending") }}</div>
-              {{ t("master.destCount", { n: active.length }) }}
-            </div>
-          </div>
-
-          <div class="vehicle-grid">
-            <div>
-              <div class="field-label">{{ t("master.form.plateNo") }}</div>
-              <v-text-field v-model="vehicle.plateNo" variant="outlined" density="comfortable" hide-details />
-            </div>
-            <div>
-              <div class="field-label">{{ t("master.form.province") }}</div>
-              <v-autocomplete
-                v-model="vehicle.provinceCode"
-                :items="master?.provinces ?? []"
-                item-title="provinceName"
-                item-value="provinceId"
-                variant="outlined"
-                density="comfortable"
-                hide-details
-              />
-            </div>
-            <div>
-              <div class="field-label">{{ t("master.form.chassis") }}</div>
-              <v-text-field v-model="vehicle.chassis" variant="outlined" density="comfortable" hide-details />
-            </div>
-          </div>
-          <div class="d-flex flex-wrap justify-space-between align-center ga-3">
-            <span class="text-body-2 text-medium-emphasis">{{ t("assign.vehicleNote") }}</span>
-            <v-btn color="primary" variant="flat" :loading="savingVehicle" @click="saveVehicle">
-              {{ t("assign.saveVehicle") }}
-            </v-btn>
-          </div>
-          <v-alert v-if="vehicleSaved" type="success" variant="tonal" density="compact">{{ t("assign.vehicleSaved") }}</v-alert>
-          <v-alert v-if="vehicleError" type="error" variant="tonal" density="compact">{{ vehicleError }}</v-alert>
-        </template>
-      </v-card-text>
-    </v-card>
+        <div class="save-row">
+          <span class="hint">{{ t("assign.vehicleNote") }}</span>
+          <BaseButton variant="primary" size="sm" :loading="savingVehicle" @click="saveVehicle">
+            {{ t("assign.saveVehicle") }}
+          </BaseButton>
+        </div>
+        <div v-if="vehicleSaved" class="msg msg--ok" role="status">{{ t("assign.vehicleSaved") }}</div>
+        <div v-if="vehicleError" class="msg msg--error" role="alert">{{ vehicleError }}</div>
+      </template>
+    </section>
 
     <!-- 2. Destinations -->
-    <v-card v-if="device" variant="outlined" rounded="lg" class="section">
-      <v-card-text class="d-flex flex-column ga-2">
-        <div class="d-flex flex-wrap justify-space-between align-baseline ga-2">
-          <h2 class="text-subtitle-1 font-weight-bold">{{ t("assign.dest") }}</h2>
-          <span class="text-body-2 text-medium-emphasis">
-            {{ t("assign.activeOf", { active: active.length, total: dests.length }) }}
-          </span>
-        </div>
-        <p class="text-body-2 text-medium-emphasis mb-0">{{ t("assign.destHint") }}</p>
-        <div class="d-flex flex-wrap ga-1 ga-sm-4 text-caption mb-2">
-          <span v-for="k in KINDS" :key="k">
-            <v-chip size="x-small" label variant="tonal" :color="KIND_COLOR[k]" class="font-weight-bold me-1">
-              {{ t(`assign.kind.${k}`) }}
-            </v-chip>
-            {{ t(`assign.kindHint.${k}`) }}
-          </span>
-        </div>
+    <section v-if="device" class="card" aria-labelledby="assign-dest">
+      <div class="card__head card__head--baseline">
+        <h2 id="assign-dest" class="card__title">{{ t("assign.dest") }}</h2>
+        <i18n-t keypath="assign.activeOf" scope="global" tag="span" class="count">
+          <template #active><strong>{{ active.length }}</strong></template>
+          <template #total>{{ dests.length }}</template>
+        </i18n-t>
+      </div>
+      <p class="dest-hint">{{ t("assign.destHint") }}</p>
+      <div class="legend">
+        <span v-for="k in KINDS" :key="k">
+          <StatusBadge :tone="KIND_TONE[k]" shape="tag">{{ t(`assign.kind.${k}`) }}</StatusBadge>
+          {{ t(`assign.kindHint.${k}`) }}
+        </span>
+      </div>
 
-        <v-alert v-if="statusError" type="warning" variant="tonal" density="compact">
-          {{ t("assign.statusError", { error: statusError }) }}
-        </v-alert>
+      <v-alert v-if="statusError" type="warning" density="compact" class="mb-3">
+        {{ t("assign.statusError", { error: statusError }) }}
+      </v-alert>
 
+      <div class="dest-list">
         <template v-for="d in rows" :key="d.proxyCode">
-          <div v-if="d.groupHead" class="group-head text-body-2 font-weight-bold text-medium-emphasis">
-            {{ t("assign.unsupportedHead", { model: modelName }) }}
-          </div>
+          <div v-if="d.groupHead" class="group-head">{{ t("assign.unsupportedHead", { model: modelName }) }}</div>
           <div :class="['dest-row', { 'dest-row--on': d.active, 'dest-row--off': !d.supported && !d.active }]">
             <v-checkbox
               :model-value="d.active"
               :disabled="(!d.supported && !d.active) || busy === d.proxyCode"
               color="primary"
               hide-details
-              density="comfortable"
-              class="flex-1-1"
+              density="compact"
+              class="dest-row__check"
               @update:model-value="toggle(d)"
             >
               <template #label>
-                <div class="ms-1">
-                  <div class="d-flex flex-wrap align-center ga-2">
-                    <span class="font-weight-bold" :class="{ 'text-medium-emphasis': !d.supported && !d.active }">
-                      {{ d.proxyCode }}
-                    </span>
-                    <v-chip size="x-small" label variant="tonal" :color="KIND_COLOR[d.kind]" class="font-weight-bold">
-                      {{ t(`assign.kind.${d.kind}`) }}
-                    </v-chip>
-                  </div>
-                  <div class="text-caption text-medium-emphasis">{{ linesText(d) }}</div>
-                  <div v-if="!d.supported" class="text-caption text-warning">{{ supportNote(d) }}</div>
-                </div>
+                <span class="dest-row__text">
+                  <span class="dest-row__name-line">
+                    <span class="dest-row__name">{{ d.proxyCode }}</span>
+                    <StatusBadge :tone="KIND_TONE[d.kind]" shape="tag">{{ t(`assign.kind.${d.kind}`) }}</StatusBadge>
+                  </span>
+                  <span class="dest-row__lines">{{ linesText(d) }}</span>
+                  <span v-if="!d.supported" class="dest-row__warn">{{ supportNote(d) }}</span>
+                </span>
               </template>
             </v-checkbox>
-            <div class="d-flex align-center ga-2">
-              <v-progress-circular v-if="busy === d.proxyCode" indeterminate size="20" width="2" />
-              <v-btn
+            <span class="dest-row__side">
+              <v-progress-circular
+                v-if="busy === d.proxyCode"
+                indeterminate
+                size="20"
+                width="2"
+                :aria-label="t('common.loading')"
+              />
+              <BaseButton
                 v-if="d.active && d.kind !== 'none' && d.supported"
-                variant="outlined"
-                color="primary"
-                size="small"
+                variant="outline-primary"
+                size="xs"
                 @click="openUpdate(d)"
               >
                 {{ t("assign.updateAtDest") }}
-              </v-btn>
-              <v-chip v-if="d.active" size="small" color="success" variant="tonal" class="font-weight-bold">
-                {{ t("assign.sending") }}
-              </v-chip>
-            </div>
+              </BaseButton>
+              <StatusBadge v-if="d.active" tone="success">{{ t("assign.sending") }}</StatusBadge>
+            </span>
           </div>
         </template>
+      </div>
 
-        <v-alert v-if="message" type="success" variant="tonal" density="compact" class="mt-2">{{ message }}</v-alert>
-      </v-card-text>
-    </v-card>
-
-    <AssignRegisterDialog :request="registerReq" @done="closeRegister(true)" @cancel="closeRegister(false)" />
-    <AssignDuplicateDialog
-      v-if="device"
-      v-model="dupOpen"
-      :device="device"
-      :dests="active"
-      :info="info"
-      :devices="master?.devices ?? []"
-      :ask-register="askRegister"
-      @finished="onDuplicated"
-    />
+      <div v-if="message" class="msg msg--ok mt-3" role="status">{{ message }}</div>
+    </section>
   </div>
+
+  <AssignRegisterDialog :request="registerReq" @done="closeRegister(true)" @cancel="closeRegister(false)" />
+  <AssignDuplicateDialog
+    v-if="device"
+    v-model="dupOpen"
+    :device="device"
+    :dests="active"
+    :info="info"
+    :devices="master?.devices ?? []"
+    :ask-register="askRegister"
+    @finished="onDuplicated"
+  />
 </template>
 
 <style scoped>
+.assign {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px var(--gw-space-5);
+  background: var(--gw-surface);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-card);
+}
+.card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
+.card__head--baseline {
+  align-items: baseline;
+}
+.card__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.hint {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+
+.search-row {
+  display: flex;
+  gap: var(--gw-space-2);
+  align-items: flex-start;
+}
+.search-row__field {
+  flex: 1 1 auto;
+}
+/* Level with the input under its label */
+.search-row__btn {
+  margin-top: 25px;
+}
+
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface-soft));
+  gap: var(--gw-space-3);
+  margin: 0;
+  padding: var(--gw-space-3) 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-sm);
+}
+.info-grid dt {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.info-grid dd {
+  margin: 0;
 }
 .vehicle-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 12px;
+  gap: var(--gw-space-3);
+}
+.save-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Result messages: green (done) / red (failed) */
+.msg {
+  padding: var(--gw-space-2) var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-sm);
+}
+.msg--ok {
+  background: var(--gw-badge-success-bg);
+  color: var(--gw-badge-success-fg);
+}
+.msg--error {
+  background: var(--gw-danger-soft);
+  color: var(--gw-danger);
+}
+
+.count {
+  font-size: var(--gw-font-size-sm);
+  color: var(--gw-text-2);
+}
+.count strong {
+  color: var(--gw-text);
+}
+.dest-hint {
+  margin: -12px 0 -6px;
+  font-size: var(--gw-font-size-sm);
+  color: var(--gw-text-3);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
+}
+
+.dest-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-2);
+}
+.group-head {
+  margin-top: 10px;
+  padding-top: var(--gw-space-3);
+  border-top: 1px dashed var(--gw-input-border);
+  font-size: var(--gw-font-size-xs);
+  font-weight: 600;
+  color: var(--gw-text-3);
 }
 .dest-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  min-height: 56px;
-  padding: 2px 14px 2px 6px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface));
+  gap: var(--gw-space-2) var(--gw-space-3);
+  padding: 6px 14px 6px 6px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface);
 }
 .dest-row--on {
-  border-color: rgba(var(--v-theme-primary), 0.35);
-  background: rgba(var(--v-theme-primary), 0.04);
+  border-color: var(--gw-primary-border);
+  background: var(--gw-selected-row);
 }
 .dest-row--off {
-  background: rgb(var(--v-theme-surface-soft));
+  background: var(--gw-surface-muted);
 }
-.group-head {
-  margin-top: 10px;
-  padding-top: 12px;
-  border-top: 1px dashed rgba(var(--v-border-color), 0.4);
+.dest-row__check {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-</style>
-<style scoped>
-.section {
-  background: rgb(var(--v-theme-surface));
+.dest-row__check :deep(.v-label) {
+  opacity: 1;
+  min-height: var(--gw-control-height);
 }
-.section > :deep(.v-card-text) {
-  padding: 18px 20px;
+.dest-row__text {
+  display: block;
+  min-width: 0;
+  margin-left: var(--gw-space-1);
+  color: var(--gw-text);
 }
-.field-label {
-  margin-bottom: 6px;
-  font-size: 13px;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+.dest-row__name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dest-row__name {
+  font-weight: 600;
+}
+.dest-row--off .dest-row__name {
+  color: var(--gw-text-3);
+}
+.dest-row__lines,
+.dest-row__warn {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.dest-row__warn {
+  color: var(--gw-badge-warning-fg);
+}
+.dest-row__side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gw-space-2);
 }
 </style>

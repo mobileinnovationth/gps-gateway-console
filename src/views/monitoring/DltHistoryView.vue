@@ -12,7 +12,16 @@ import {
   type ProxyList,
 } from "@/api";
 import DateRangeFields from "@/components/DateRangeFields.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatusBadge, { type BadgeTone } from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import {
@@ -31,6 +40,7 @@ import {
   DLT_PAGE_SIZES,
   DLT_STATUS,
   dltStatus,
+  delayRowClass,
   receiveDelayColor,
   receiveDelayFill,
 } from "./dlt";
@@ -86,6 +96,7 @@ const QUICK_HOURS: Record<Exclude<Quick, "custom">, number> = {
 const { t } = useI18n();
 const { item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
+const heading = usePageHeading();
 
 const devices = ref<ProxyList[]>([]);
 const mId = ref<number>();
@@ -104,16 +115,26 @@ function setQuick(v: Quick) {
   [from.value, to.value] = quickRange;
 }
 setQuick("1h");
+const quickModel = computed({ get: () => quick.value, set: setQuick });
+const quickOptions = computed(() => [
+  ...(["1h", "6h", "24h"] as const).map((v) => ({
+    value: v as Quick,
+    label: t("lastStatus.unit.hour", { n: QUICK_HOURS[v] }),
+  })),
+  { value: "custom" as Quick, label: t("dltHistory.custom") },
+]);
 watch([from, to], ([f, e]) => {
   if (f !== quickRange[0] || e !== quickRange[1]) quick.value = "custom";
 });
 
-const valid = computed(
+const tooLong = computed(
   () =>
-    mId.value != null &&
     !!from.value &&
     !!to.value &&
-    rangeHours(from.value, to.value) <= MAX_RANGE_HOURS,
+    rangeHours(from.value, to.value) > MAX_RANGE_HOURS,
+);
+const valid = computed(
+  () => mId.value != null && !!from.value && !!to.value && !tooLong.value,
 );
 
 // ---- Search: the filters are frozen on search; paging reuses them
@@ -161,6 +182,9 @@ function search() {
 }
 
 function goTo(p: number) {
+  // Clicking a header makes the table ask for page 1: sorting is handled by the watches
+  // below; and pages are not changed while a page is loading
+  if (sorting || loading.value) return;
   if (res.value?.serverPaged) fetchPage(p);
   else page.value = p;
 }
@@ -173,6 +197,12 @@ watch(pageSize, () => {
 // Paged backend: recordTime goes to the API as `order` (whole range);
 // other columns can only sort the page that is loaded.
 const sortBy = ref<SortItem[]>([]);
+let sorting = false;
+function onSort(v: SortItem[]) {
+  sortBy.value = v;
+  sorting = true;
+  queueMicrotask(() => (sorting = false));
+}
 const apiOrder = computed(() =>
   sortBy.value[0]?.key === "recordTime" && sortBy.value[0].order === "asc"
     ? "asc"
@@ -227,7 +257,10 @@ const summaryChips = computed(() =>
     .filter((k) => summary.value?.[k] != null)
     .map((k) => ({
       key: k,
-      color: DLT_STATUS[k].color,
+      // "Failed" is red only when there are some
+      tone: (k === "failed" && !summary.value![k]
+        ? "neutral"
+        : DLT_STATUS[k]) as BadgeTone,
       text: t(`dltHistory.status.${k}`),
       n: summary.value![k]!,
     })),
@@ -266,16 +299,22 @@ function openRow(r: DLTHistoryResponse) {
   selected.value = r;
   drawer.value = true;
 }
-const rowProps = ({ item }: { item: DLTHistoryResponse }) => {
-  // Same receive-delay bands/colors as the Excel export (5–10 / 10–30 / > 30 min)
-  const delay = receiveDelayColor(receiveDelay(item));
-  return {
-    class: {
-      "row--selected": drawer.value && item === selected.value,
-      [`row--delay-${delay}`]: !!delay,
-    },
-  };
-};
+/** Row identity for the table (rows have no guaranteed unique field) */
+const rowIds = new WeakMap<DLTHistoryResponse, number>();
+let nextRowId = 0;
+function rowKey(r: DLTHistoryResponse) {
+  let id = rowIds.get(r);
+  if (id == null) rowIds.set(r, (id = ++nextRowId));
+  return id;
+}
+const selectedKey = computed(() =>
+  drawer.value && selected.value ? rowKey(selected.value) : undefined,
+);
+const tableHeaders = computed(() =>
+  headers.map((h) => ({ ...h, title: tr(h.title) })),
+);
+/** Server mode needs a length: without a total, enough for the pages known */
+const tableLength = computed(() => pageCount.value * pageSize.value);
 
 /** Safety stop for the export loop (2,000 × 500 = 1,000,000 rows) */
 const MAX_EXPORT_PAGES = 500;
@@ -350,300 +389,329 @@ watch(
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("dltHistory.subtitle") }}</p>
-    <v-card>
-      <v-card-text>
-        <v-row dense align="start">
-          <v-col cols="12" md="6" lg="4">
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("dltHistory.subtitle") }}</template>
+  </PageHeader>
+
+  <div class="page-stack">
+    <BaseCard :label="t('common.search')">
+      <div class="search-card">
+        <div class="search-row">
+          <FormField :label="t('dltHistory.device')" required class="search-row__device">
             <v-autocomplete
               v-model="mId"
               :items="devices"
               :item-title="(d: ProxyList) => `${d.serialNo} - ${d.plateNo}`"
               item-value="mId"
-              :label="t('dltHistory.device')"
-              class="required"
+              :placeholder="t('dltHistory.devicePlaceholder')"
+              class="gw-field device-field"
               variant="outlined"
               density="compact"
-              :hint="mId == null ? t('common.required') : undefined"
-              :class="{ 'required-empty': mId == null }"
-              persistent-hint
-              hide-details="auto"
+              hide-details
             />
-          </v-col>
+          </FormField>
           <DateRangeFields
             v-model:from="from"
             v-model:to="to"
             :max-hours="MAX_RANGE_HOURS"
+            stacked
           />
-        </v-row>
-        <div class="d-flex flex-wrap align-end ga-4 mt-2">
-          <div>
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("dltHistory.quick") }}
-            </div>
-            <v-btn-toggle
-              :model-value="quick"
-              mandatory
-              class="segmented"
-              :aria-label="t('dltHistory.quick')"
-              @update:model-value="setQuick"
-            >
-              <v-btn value="1h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 1 })
-              }}</v-btn>
-              <v-btn value="6h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 6 })
-              }}</v-btn>
-              <v-btn value="24h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 24 })
-              }}</v-btn>
-              <v-btn value="custom" variant="text">{{
-                t("dltHistory.custom")
-              }}</v-btn>
-            </v-btn-toggle>
-          </div>
-          <div class="page-size">
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("dltHistory.pageSize") }}
-            </div>
+        </div>
+
+        <div class="search-row search-row--end">
+          <FormField :label="t('dltHistory.quick')" class="search-row__fixed" group>
+            <SegmentedFilter
+              v-model="quickModel"
+              :options="quickOptions"
+              :label="t('dltHistory.quick')"
+            />
+          </FormField>
+          <FormField :label="t('dltHistory.pageSize')" class="search-row__size">
             <v-select
               v-model="pageSize"
               :items="DLT_PAGE_SIZES"
+              class="gw-field"
+              variant="outlined"
               density="compact"
               hide-details
             />
-          </div>
-          <v-btn
-            color="primary"
-            height="40"
+          </FormField>
+          <BaseButton
+            variant="primary"
             :loading="loading && !exporting"
             :disabled="!valid"
             @click="search"
           >
-            {{ t("common.find") }}
-          </v-btn>
+            {{ t("common.search") }}
+          </BaseButton>
         </div>
-        <div class="text-caption text-medium-emphasis mt-3">
-          {{ t("dltHistory.hint") }}
-        </div>
-      </v-card-text>
-    </v-card>
 
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="flex-grow-1">
-          <div
-            v-if="applied"
-            class="d-flex flex-wrap align-center ga-2 text-body-1"
-          >
-            <span class="font-weight-bold font-mono">{{
+        <NoticeBox v-if="tooLong" tone="danger">
+          {{ t("dltHistory.rangeTooLong", { hours: MAX_RANGE_HOURS }) }}
+        </NoticeBox>
+        <p class="gw-footnote api-note">{{ t("dltHistory.hint") }}</p>
+      </div>
+    </BaseCard>
+
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <div class="result-head">
+          <div v-if="applied" class="result-head__device">
+            <span class="font-mono serial">{{
               device?.serialNo ?? `mId ${applied.mId}`
             }}</span>
             <span v-if="device?.plateNo">{{ device.plateNo }}</span>
-            <v-chip
+            <StatusBadge
               v-if="device?.categoryId"
-              size="small"
-              variant="tonal"
-              color="primary"
-              class="font-weight-bold"
+              :tone="device.categoryId === 'FEL' ? 'primary' : 'purple'"
+              class="font-mono"
             >
               {{ device.categoryId }}
-            </v-chip>
-            <span v-if="device?.gpsModelName" class="text-medium-emphasis">{{
+            </StatusBadge>
+            <span v-if="device?.gpsModelName" class="muted">{{
               device.gpsModelName
             }}</span>
-            <span v-if="line" class="text-medium-emphasis">→ {{ line }}</span>
+            <span v-if="line" class="muted">→ {{ line }}</span>
           </div>
-          <div
-            v-if="res"
-            class="d-flex flex-wrap align-center ga-2 mt-1 text-body-2"
-          >
+          <div v-if="res" class="result-head__totals">
             <i18n-t
               v-if="res.hasTotal || !res.serverPaged"
               keypath="dltHistory.rangeTotal"
               scope="global"
-              class="text-medium-emphasis"
               tag="span"
             >
               <template #n
-                ><b class="text-high-emphasis">{{
-                  total.toLocaleString()
-                }}</b></template
+                ><strong class="total">{{ total.toLocaleString() }}</strong></template
               >
             </i18n-t>
-            <v-chip
-              v-for="c in summaryChips"
-              :key="c.key"
-              size="small"
-              variant="tonal"
-              :color="c.color"
-              class="font-weight-bold"
-            >
+            <StatusBadge v-for="c in summaryChips" :key="c.key" :tone="c.tone">
               {{ c.text }} {{ c.n.toLocaleString() }}
-            </v-chip>
+            </StatusBadge>
           </div>
-          <div v-else class="text-body-2 text-medium-emphasis">
+          <div v-else class="result-head__totals">
             {{ t("dltHistory.notSearched") }}
           </div>
         </div>
-        <v-btn
-          variant="outlined"
+        <BaseButton
+          size="xs"
           :loading="exporting"
           :disabled="!rows.length"
           @click="exportExcel"
         >
           {{ t("dltHistory.exportAll") }}
-        </v-btn>
-      </v-card-text>
+        </BaseButton>
+      </template>
 
-      <v-alert
-        v-if="error"
-        type="error"
-        variant="tonal"
-        density="compact"
-        class="mx-4 mb-2"
-        >{{ error }}</v-alert
-      >
+      <div v-if="error" class="alerts">
+        <NoticeBox tone="danger">{{ error }}</NoticeBox>
+      </div>
 
-      <!-- -server: sorting and paging are done above -->
-      <v-data-table-server
-        v-model:sort-by="sortBy"
-        :headers="headers.map((h) => ({ ...h, title: tr(h.title) }))"
+      <!-- Server mode: sorting and paging are done above -->
+      <DataTable
+        :row-class="(r: DLTHistoryResponse) => delayRowClass(receiveDelay(r))"
+        :sort-by="sortBy"
+        :page="page"
+        :items-per-page="pageSize"
+        :headers="tableHeaders"
         :items="rows"
-        :items-length="rows.length"
-        :items-per-page="-1"
+        :items-length="tableLength"
+        :item-value="rowKey"
+        :selected="selectedKey"
         :loading="loading && !exporting"
         :no-data-text="res ? t('dltHistory.noData') : t('dltHistory.notSearched')"
-        :row-props="rowProps"
-        density="comfortable"
+        :min-width="1100"
+        small-headers
         class="rows"
-        hide-default-footer
-        hover
+        @update:sort-by="onSort"
+        @update:page="goTo"
       >
+        <template #footer-info>
+          <template v-if="!res">{{ t("dltHistory.notSearched") }}</template>
+          <template v-else-if="!rows.length">{{ t("dltHistory.emptyRange") }}</template>
+          <template v-else>{{
+            t("dltHistory.page", { page, pages: pageCount, size: pageSize })
+          }}</template>
+        </template>
         <template #item.recordTime="{ value }">
-          <div class="font-mono text-no-wrap">{{ dateOnly(value) }}</div>
-          <div class="font-mono text-caption text-medium-emphasis text-no-wrap">
-            {{ timeMs(value) }}
-          </div>
+          <span class="cell-main font-mono nowrap">{{ dateOnly(value) }}</span>
+          <span class="cell-sub font-mono nowrap">{{ timeMs(value) }}</span>
         </template>
         <template #item.receiveTime="{ item, value }">
           <template v-if="value">
-            <div class="font-mono text-no-wrap">{{ timeMs(value) }}</div>
-            <v-chip
+            <span class="cell-main font-mono nowrap">{{ timeMs(value) }}</span>
+            <!-- Late (5–10 / 10–30 / > 30 min): the badge also tints the row, as in the Excel export -->
+            <span
               v-if="receiveDelayColor(receiveDelay(item))"
-              size="x-small"
-              variant="tonal"
-              :color="receiveDelayColor(receiveDelay(item))"
-              class="delay-text font-mono font-weight-bold mt-1"
+              :class="['delay', `delay--${receiveDelayColor(receiveDelay(item))}`, 'font-mono']"
             >
               {{ sinceRecord(item, value) }}
-            </v-chip>
-            <div
-              v-else
-              class="font-mono text-caption text-medium-emphasis text-no-wrap"
-            >
-              {{ sinceRecord(item, value) }}
-            </div>
+            </span>
+            <span v-else class="cell-sub font-mono nowrap">{{
+              sinceRecord(item, value)
+            }}</span>
           </template>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="muted">—</span>
         </template>
         <template #item.sentTime="{ item, value }">
           <template v-if="value">
-            <div class="font-mono text-no-wrap">{{ timeMs(value) }}</div>
-            <div class="font-mono text-caption text-medium-emphasis text-no-wrap">
-              {{ sinceRecord(item, value) }}
-            </div>
+            <span class="cell-main font-mono nowrap">{{ timeMs(value) }}</span>
+            <span class="cell-sub font-mono nowrap">{{
+              sinceRecord(item, value)
+            }}</span>
           </template>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="muted">—</span>
         </template>
         <template #item.typeLocation="{ value }">
-          <span class="font-mono">{{ orDash(value) }}</span>
+          <span class="cell-main font-mono">{{ orDash(value) }}</span>
         </template>
         <template #item.unitId="{ value }">
-          <span class="font-mono text-body-2 text-medium-emphasis">{{
-            orDash(value)
-          }}</span>
+          <span class="font-mono unit">{{ orDash(value) }}</span>
         </template>
         <template #item.driverId="{ value }">
-          <span v-if="value?.trim()" class="font-mono">{{ value }}</span>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-if="value?.trim()" class="cell-main font-mono">{{ value }}</span>
+          <span v-else class="muted">—</span>
         </template>
         <template #item.speed="{ value }">
-          <span class="text-no-wrap">{{
+          <span class="nowrap tabular">{{
             value == null ? "—" : t("dltHistory.kmh", { n: value })
           }}</span>
         </template>
         <template #item.sentStatus="{ value }">
-          <v-chip
-            size="small"
-            variant="tonal"
-            :color="DLT_STATUS[dltStatus(value)].color"
-            class="text-no-wrap"
-          >
+          <StatusBadge :tone="DLT_STATUS[dltStatus(value)]">
             {{
               dltStatus(value) === "other"
                 ? value
                 : t(`dltHistory.status.${dltStatus(value)}`)
             }}
-          </v-chip>
+          </StatusBadge>
         </template>
         <template #item.view="{ item }">
-          <v-btn
-            size="small"
-            variant="outlined"
-            :title="t('dltHistory.viewTitle')"
+          <BaseButton
+            size="xs"
+            :aria-label="t('dltHistory.viewTitle')"
             @click="openRow(item)"
           >
             {{ t("lastStatus.view") }}
-          </v-btn>
+          </BaseButton>
         </template>
-      </v-data-table-server>
+      </DataTable>
+    </BaseCard>
 
-      <v-divider />
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <span class="text-body-2 text-medium-emphasis">
-          {{
-            t("dltHistory.page", {
-              page,
-              pages: pageCount,
-              size: pageSize,
-            })
-          }}
-        </span>
-        <v-spacer />
-        <v-pagination
-          :model-value="page"
-          :length="pageCount"
-          :total-visible="5"
-          :disabled="loading"
-          density="comfortable"
-          variant="outlined"
-          active-color="primary"
-          size="small"
-          @update:model-value="goTo"
-        />
-      </v-card-text>
-    </v-card>
-
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("dltHistory.footnote") }}
-    </p>
+    <p class="gw-footnote">{{ t("dltHistory.footnote") }}</p>
 
     <DltHistoryDrawer v-model="drawer" :row="selected" />
   </div>
 </template>
 
 <style scoped>
-.page-size {
-  width: 120px;
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
 }
-.rows :deep(td) {
-  vertical-align: top;
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+.search-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.rows :deep(.row--selected td) {
-  background: rgba(var(--v-theme-primary), 0.05);
+.search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--gw-space-3);
+}
+.search-row--end {
+  align-items: flex-end;
+}
+.search-row__device {
+  flex: 2 1 280px;
+}
+.search-row :deep(.gw-date-range__field) {
+  flex: 1 1 190px;
+}
+.search-row__fixed {
+  flex: none;
+}
+.search-row__size {
+  flex: none;
+  width: 110px;
+}
+.device-field :deep(input) {
+  font-family: var(--gw-font-mono);
+  font-size: var(--gw-font-size-sm);
+}
+.api-note {
+  font-size: var(--gw-font-size-2xs);
+}
+.result-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-1);
+  min-width: 0;
+}
+.result-head__device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gw-space-2);
+  font-size: var(--gw-font-size-sm);
+}
+.result-head__totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.serial {
+  font-weight: 600;
+}
+.total {
+  color: var(--gw-text);
+}
+.alerts {
+  padding: var(--gw-space-3) var(--gw-space-4) 0;
+}
+.muted {
+  color: var(--gw-text-3);
+}
+.cell-main {
+  display: block;
+  font-size: var(--gw-font-size-xs);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.unit {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+/* Late receive: colored delay text in the cell; the row fill is the global row--delay-* (row-class) */
+.delay {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 var(--gw-space-2);
+  border-radius: var(--gw-radius-pill);
+  font-size: var(--gw-font-size-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.delay--caution {
+  color: var(--gw-warning-accent);
+}
+.delay--warning {
+  color: var(--gw-badge-warning-fg);
+}
+.delay--error {
+  color: var(--gw-danger);
 }
 </style>

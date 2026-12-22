@@ -1,21 +1,42 @@
 import dayjs from "dayjs";
-import type { Paged, RegisterAction, RegistrationResult } from "@/api";
+import type { Paged, RegisterAction, RegistrationLogRow, RegistrationResult } from "@/api";
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
 
 export const PAGE_SIZE = 50;
 /** Largest page the registration endpoints return */
 export const MAX_PAGE_SIZE = 500;
 export const PAGE_SIZES = [50, 100, 200, MAX_PAGE_SIZE];
 
-export const ACTION_COLOR: Record<RegisterAction, string | undefined> = {
+/** Badge color of each action / result, as in the design */
+export const ACTION_TONE: Record<RegisterAction, BadgeTone> = {
   ADD: "primary",
   UPDATE: "purple",
-  REMOVE: undefined,
+  REMOVE: "neutral",
 };
 
-export const RESULT_COLOR: Record<RegistrationResult, string> = {
+export const RESULT_TONE: Record<RegistrationResult, BadgeTone> = {
   SUCCESS: "success",
-  FAILED: "error",
+  FAILED: "danger",
 };
+
+/** One-line message of a log row: the error, else the destination's code + message, else "-" */
+export function shortMessage(r: Pick<RegistrationLogRow, "errorMessage" | "response">) {
+  if (r.errorMessage) return r.errorMessage;
+  let res = r.response;
+  if (typeof res === "string") {
+    try {
+      res = JSON.parse(res);
+    } catch {
+      return res || "-";
+    }
+  }
+  if (res && typeof res === "object" && !Array.isArray(res)) {
+    const o = res as Record<string, unknown>;
+    const text = o.Message ?? o.message;
+    if (text != null) return [o.Code ?? o.code, text].filter((x) => x != null && x !== "").join(" ");
+  }
+  return "-";
+}
 
 /** `YYYY-MM-DD` of an API time, or "" */
 export const datePart = (v: string | null | undefined) => {

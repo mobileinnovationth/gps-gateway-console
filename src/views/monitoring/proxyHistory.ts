@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
 import type { DeviceProxyHistoryResponse } from "@/api";
+import type { BadgeTone } from "@/components/ui/StatusBadge.vue";
 
 /** One proxy send: sent on time, sent late, failed or not sent yet */
 export type ProxySendState = "sent" | "slow" | "failed" | "notSent";
@@ -7,11 +8,12 @@ export type ProxySendState = "sent" | "slow" | "failed" | "notSent";
 /** sentTime − recordTime above this (seconds) counts as a late send */
 export const PROXY_SLOW_SEC = 30;
 
-export const PROXY_SEND_COLOR: Record<ProxySendState, string> = {
+/** Badge tone of each state (design: ok / warn / bad / mute) */
+export const PROXY_SEND_TONE: Record<ProxySendState, BadgeTone> = {
   sent: "success",
   slow: "warning",
-  failed: "error",
-  notSent: "grey",
+  failed: "danger",
+  notSent: "neutral",
 };
 
 /** API status values (when sent) mapped to a state */
@@ -19,6 +21,7 @@ const API_STATUS: Record<string, ProxySendState> = {
   SENT: "sent",
   SLOW: "slow",
   FAILED: "failed",
+  FAIL: "failed",
   PENDING: "notSent",
   NOT_SENT: "notSent",
   NEVER: "notSent",

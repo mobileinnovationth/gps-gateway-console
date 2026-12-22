@@ -722,6 +722,10 @@ export interface RegistrationInfo {
   payload: Record<string, unknown> | null;
   /** Default values from the destination config, for fields missing from `payload` */
   defaults: Record<string, unknown> | null;
+  /** Data the system builds from master for this device (shown read-only, always the latest); optional */
+  system?: Record<string, unknown> | null;
+  /** Keys of `defaults` the user must fill; optional */
+  required?: string[] | null;
   registeredAt: string | null;
   registeredBy: string | null;
   updatedAt: string | null;

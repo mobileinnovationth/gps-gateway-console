@@ -9,7 +9,16 @@ import {
   type ProviderSourceError,
 } from "@/api";
 import DateRangeFields from "@/components/DateRangeFields.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useLoader } from "@/composables/useLoader";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { usePermission } from "@/composables/usePermission";
 import { tr } from "@/i18n";
 import {
@@ -27,10 +36,10 @@ import {
   num,
   receiveDelay,
   str,
-  typeColor,
+  typeTone,
   type GpsItem,
 } from "./gpsHistory";
-import { receiveDelayColor, receiveDelayFill } from "./dlt";
+import { delayRowClass, receiveDelayColor, receiveDelayFill } from "./dlt";
 import { dateOnly, durationText, timeMs } from "./lastStatus";
 
 /** Sort values: numbers compare as numbers, blanks always last */
@@ -89,6 +98,7 @@ const PAGE_SIZE = 100;
 const { t } = useI18n();
 const { item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
+const heading = usePageHeading();
 
 const categories = ref<Category[]>([]);
 const sourceErrors = ref<ProviderSourceError[]>([]);
@@ -112,6 +122,17 @@ const devices = computed(() => devicesOf(category.value));
 const hasFel = computed(() => !!category.value?.FEL?.length);
 watch(categoryId, () => (device.value = undefined));
 
+const categoryOptions = computed(() =>
+  activeCategories.value.map((c) => ({
+    value: c.categoryId,
+    label: `${c.categoryName} (${c.categoryId}) · ${devicesOf(c).length.toLocaleString()}`,
+  })),
+);
+const categoryModel = computed({
+  get: () => categoryId.value ?? "",
+  set: (v: string) => (categoryId.value = v),
+});
+
 /** FEL devices have an equipmentType; FEP devices only a serial */
 const equipmentOf = (d?: HistoryDevice) =>
   d && "equipmentType" in d ? d.equipmentType : "";
@@ -119,6 +140,13 @@ const plateOf = (d?: HistoryDevice) =>
   d && "dltPlateNo" in d ? d.dltPlateNo : "";
 const deviceTitle = (d: HistoryDevice) =>
   [d.serialNumber, plateOf(d)].filter(Boolean).join(" · ");
+/** Second line of a device option: "plate · equipmentType · deviceID x" (FEL) or "FE Pro" (FEP) */
+const deviceSub = (d: HistoryDevice) =>
+  "deviceID" in d
+    ? [plateOf(d) || t("gpsHistory.noPlate"), d.equipmentType, `deviceID ${d.deviceID}`]
+        .filter(Boolean)
+        .join(" · ")
+    : t("gpsHistory.fePro");
 /** Header line: "serial · plate · equipmentType" (FEL) or "serial · FE Pro" (FEP) */
 const deviceInfo = (d: HistoryDevice) =>
   (equipmentOf(d)
@@ -142,14 +170,28 @@ setQuick("1h");
 watch([from, to], ([f, e]) => {
   if (f !== quickRange[0] || e !== quickRange[1]) quick.value = "custom";
 });
+const quickOptions = computed(() => [
+  ...(Object.keys(QUICK_HOURS) as Exclude<Quick, "custom">[]).map((k) => ({
+    value: k as Quick,
+    label: t("gpsHistory.hours", { n: QUICK_HOURS[k] }),
+  })),
+  { value: "custom" as Quick, label: t("gpsHistory.custom") },
+]);
+const quickModel = computed({ get: () => quick.value, set: setQuick });
 
+const tooLong = computed(
+  () =>
+    !!from.value &&
+    !!to.value &&
+    rangeHours(from.value, to.value) > MAX_RANGE_HOURS,
+);
 const valid = computed(
   () =>
     !!categoryId.value &&
     !!device.value &&
     !!from.value &&
     !!to.value &&
-    rangeHours(from.value, to.value) <= MAX_RANGE_HOURS,
+    !tooLong.value,
 );
 
 // ---- Search: items as the API sent them, newest first
@@ -157,6 +199,9 @@ const items = ref<GpsItem[]>([]);
 const searched = ref<HistoryDevice>();
 const isFep = computed(() => !!searched.value && !equipmentOf(searched.value));
 const headers = computed(() => columns(isFep.value));
+/** Row ids for the table (the raw items have no unique key) */
+let rowIds = new WeakMap<GpsItem, number>();
+const rowId = (r: GpsItem) => rowIds.get(r);
 
 async function load() {
   if (!categoryId.value || !device.value) {
@@ -179,10 +224,12 @@ async function load() {
     }),
   );
   if (!res) return;
-  items.value = [...(res.items ?? [])].sort(
+  const sorted = [...(res.items ?? [])].sort(
     (a, b) =>
       dayjs(str(b.recordTime)).valueOf() - dayjs(str(a.recordTime)).valueOf(),
   );
+  rowIds = new WeakMap(sorted.map((r, i) => [r, i]));
+  items.value = sorted;
   searched.value = d;
   typeFilter.value = "all";
   page.value = 1;
@@ -213,11 +260,9 @@ watch(typeFilter, () => (page.value = 1));
 
 // ---- Paging on the page (the API returns the whole range)
 const page = ref(1);
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)),
-);
+const pageSize = ref(PAGE_SIZE);
 // Column sort: the table sorts the whole filtered list, then shows `page`
-const sortBy = ref<{ key: string; order: "asc" | "desc" }[]>([]);
+const sortBy = ref<{ key: string; order?: "asc" | "desc" | boolean }[]>([]);
 watch(sortBy, () => (page.value = 1));
 
 // ---- Cell text
@@ -229,13 +274,17 @@ const driverOf = (r: GpsItem) =>
   isFep.value
     ? str(r.track3)
     : driverText(r, (v) => t("gpsHistory.expires", { v }));
-/** Second line under the type chip: event_code (FEL) or ClassNumberChar (FEP) */
+/** Second line under the type badge: event_code (FEL) or ClassNumberChar (FEP) */
 const subCodeOf = (r: GpsItem) =>
   isFep.value ? str(r.ClassNumberChar) : str(r.event_code);
 const delayOf = (r: GpsItem) => {
   const d = receiveDelay(r);
   return d == null ? "—" : durationText(d);
 };
+/** Receive delay band of a row (5–10 / 10–30 / > 30 min), same as the Excel export */
+const delayBand = (r: GpsItem) => receiveDelayColor(receiveDelay(r));
+const engineKnown = (v: unknown) =>
+  typeof v === "boolean" || v === 0 || v === 1;
 
 // ---- Detail drawer
 const drawer = ref(false);
@@ -244,16 +293,9 @@ function openRow(r: GpsItem) {
   selected.value = r;
   drawer.value = true;
 }
-const rowProps = ({ item }: { item: GpsItem }) => {
-  // Same receive-delay bands/colors as the Excel export (5–10 / 10–30 / > 30 min)
-  const delay = receiveDelayColor(receiveDelay(item));
-  return {
-    class: {
-      "row--selected": drawer.value && item === selected.value,
-      [`row--delay-${delay}`]: !!delay,
-    },
-  };
-};
+const selectedId = computed(() =>
+  drawer.value && selected.value ? rowId(selected.value) : undefined,
+);
 
 // ---- Export the API items as is (every field, titled by its key), oldest first
 async function exportExcel() {
@@ -277,214 +319,163 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("gpsHistory.subtitle") }}</p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("gpsHistory.subtitle") }}</template>
+  </PageHeader>
 
-    <v-alert
-      v-for="e in sourceErrors"
-      :key="e.source"
-      type="warning"
-      variant="tonal"
-      density="compact"
-    >
-      {{ e.source }}: {{ e.message }}
-    </v-alert>
+  <div class="page-stack">
+    <NoticeBox v-for="e in sourceErrors" :key="e.source" tone="warning">
+      {{ t("gpsHistory.partial", { source: e.source, message: e.message }) }}
+    </NoticeBox>
 
-    <v-card>
-      <v-card-text>
-        <v-row dense align="start">
-          <v-col cols="12" md="auto">
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("gpsHistory.category") }} *
-            </div>
-            <v-btn-toggle
-              v-model="categoryId"
-              mandatory
-              class="segmented"
-              :aria-label="t('gpsHistory.category')"
-            >
-              <v-btn
-                v-for="c in activeCategories"
-                :key="c.categoryId"
-                :value="c.categoryId"
-                variant="text"
-              >
-                {{ c.categoryName }} ({{ c.categoryId }}) ·
-                {{ devicesOf(c).length.toLocaleString() }}
-              </v-btn>
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" md>
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("gpsHistory.device") }} *
-            </div>
+    <BaseCard :label="t('common.search')">
+      <div class="search">
+        <div class="search__row">
+          <FormField :label="t('gpsHistory.category')" required class="seg-field" group>
+            <SegmentedFilter
+              v-model="categoryModel"
+              :options="categoryOptions"
+              :label="t('gpsHistory.category')"
+            />
+          </FormField>
+          <FormField :label="t('gpsHistory.device')" required class="search__device">
             <v-autocomplete
               v-model="device"
               :items="devices"
               :item-title="deviceTitle"
+              :filter-keys="['title', 'raw.deviceID']"
+              :placeholder="hasFel ? t('gpsHistory.placeholderFel') : t('gpsHistory.placeholderFep')"
               return-object
+              class="gw-field font-mono mono-input"
               variant="outlined"
               density="compact"
-              :hint="!device ? t('common.required') : undefined"
-              :class="{ 'required-empty': !device }"
-              persistent-hint
-              hide-details="auto"
-            />
-          </v-col>
-          <v-col v-if="hasFel" cols="12" md="3">
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              equipmentType
-            </div>
+              hide-details
+            >
+              <template #item="{ props: itemProps, item }">
+                <v-list-item v-bind="itemProps" :title="undefined">
+                  <v-list-item-title class="font-mono">{{ item.raw.serialNumber }}</v-list-item-title>
+                  <v-list-item-subtitle>{{ deviceSub(item.raw) }}</v-list-item-subtitle>
+                </v-list-item>
+              </template>
+            </v-autocomplete>
+          </FormField>
+          <FormField v-if="hasFel" label="equipmentType" class="search__equip">
             <v-text-field
               :model-value="equipmentOf(device) || '—'"
+              class="gw-field font-mono mono-input readonly-field"
               variant="outlined"
               density="compact"
-              class="font-mono"
               readonly
               hide-details
-              bg-color="surface-soft"
             />
-          </v-col>
-        </v-row>
-        <v-row dense align="end" class="mt-1">
+          </FormField>
+        </div>
+
+        <div class="search__row search__row--dates">
           <DateRangeFields
             v-model:from="from"
             v-model:to="to"
             :max-hours="MAX_RANGE_HOURS"
+            stacked
           />
-          <v-col cols="12" md="auto">
-            <div class="text-body-2 text-medium-emphasis mb-1">
-              {{ t("dltHistory.quick") }}
-            </div>
-            <v-btn-toggle
-              :model-value="quick"
-              mandatory
-              class="segmented"
-              :aria-label="t('dltHistory.quick')"
-              @update:model-value="setQuick"
-            >
-              <v-btn value="1h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 1 })
-              }}</v-btn>
-              <v-btn value="6h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 6 })
-              }}</v-btn>
-              <v-btn value="24h" variant="text">{{
-                t("lastStatus.unit.hour", { n: 24 })
-              }}</v-btn>
-              <v-btn value="custom" variant="text">{{
-                t("dltHistory.custom")
-              }}</v-btn>
-            </v-btn-toggle>
-          </v-col>
-          <v-col cols="12" md="auto">
-            <v-btn
-              color="primary"
-              height="40"
+          <FormField :label="t('gpsHistory.quick')" class="seg-field" group>
+            <SegmentedFilter
+              v-model="quickModel"
+              :options="quickOptions"
+              :label="t('gpsHistory.quick')"
+            />
+          </FormField>
+          <div class="search__submit">
+            <BaseButton
+              variant="primary"
               :loading="loading"
               :disabled="!valid"
               @click="load"
             >
-              {{ t("common.find") }}
-            </v-btn>
-          </v-col>
-        </v-row>
-        <div class="text-caption text-medium-emphasis mt-3">
-          {{ t("gpsHistory.hint") }}
+              {{ t("common.search") }}
+            </BaseButton>
+          </div>
         </div>
-      </v-card-text>
-    </v-card>
 
-    <v-card>
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <div class="flex-grow-1 text-body-1">
-          <template v-if="searched">
-            <i18n-t keypath="gpsHistory.rows" scope="global" tag="span">
-              <template #n
-                ><b>{{ filtered.length.toLocaleString() }}</b></template
-              >
-            </i18n-t>
-            <span class="text-medium-emphasis">
-              · {{ deviceInfo(searched) }}</span
-            >
-          </template>
-          <span v-else class="text-body-2 text-medium-emphasis">{{
-            t("gpsHistory.notSearched")
-          }}</span>
-        </div>
-        <div class="d-flex align-center ga-2">
-          <span class="text-body-2 text-medium-emphasis">{{
-            t("gpsHistory.col.typeShort")
-          }}</span>
-          <v-select
-            v-model="typeFilter"
-            :items="typeOptions"
-            density="compact"
-            class="type-filter font-mono"
-            hide-details
+        <NoticeBox v-if="tooLong" tone="danger" class="range-error">
+          {{ t("gpsHistory.rangeTooLong", { hours: MAX_RANGE_HOURS }) }}
+        </NoticeBox>
+
+        <p class="gw-footnote api-note">{{ t("gpsHistory.hint") }}</p>
+      </div>
+    </BaseCard>
+
+    <BaseCard :label="t('common.results')" flush>
+      <template #header>
+        <span v-if="searched">
+          <i18n-t keypath="gpsHistory.rows" scope="global" tag="span">
+            <template #n><strong>{{ filtered.length.toLocaleString() }}</strong></template>
+          </i18n-t>
+          <span class="muted"> · {{ deviceInfo(searched) }}</span>
+        </span>
+        <span v-else class="muted">{{ t("gpsHistory.notSearched") }}</span>
+        <div class="results__actions">
+          <label class="type-filter">
+            <span>{{ t("gpsHistory.col.typeShort") }}</span>
+            <v-select
+              v-model="typeFilter"
+              :items="typeOptions"
+              class="gw-field gw-field--sm font-mono type-filter__select"
+              variant="outlined"
+              density="compact"
+              hide-details
+              :disabled="!items.length"
+            />
+          </label>
+          <BaseButton
+            size="xs"
             :disabled="!items.length"
-          />
+            @click="exportExcel"
+          >
+            {{ t("common.exportExcel") }}
+          </BaseButton>
         </div>
-        <v-btn
-          variant="outlined"
-          :disabled="!items.length"
-          @click="exportExcel"
-        >
-          Export Excel
-        </v-btn>
-      </v-card-text>
+      </template>
 
-      <v-alert
-        v-if="error"
-        type="error"
-        variant="tonal"
-        density="compact"
-        class="mx-4 mb-2"
-        >{{ error }}</v-alert
-      >
+      <div v-if="error" class="alerts">
+        <NoticeBox tone="danger">{{ error }}</NoticeBox>
+      </div>
 
-      <v-data-table
-        :headers="headers"
+      <DataTable
+        :row-class="(r: GpsItem) => delayRowClass(receiveDelay(r))"
         v-model:sort-by="sortBy"
         v-model:page="page"
-        :items="filtered"
-        :items-per-page="PAGE_SIZE"
-        :loading="loading"
-        :no-data-text="
-          searched ? t('dltHistory.noData') : t('gpsHistory.notSearched')
-        "
-        :row-props="rowProps"
-        density="comfortable"
+        v-model:items-per-page="pageSize"
         class="rows"
-        hide-default-footer
-        hover
+        :headers="headers"
+        :items="filtered"
+        :item-value="rowId"
+        :selected="selectedId"
+        :loading="loading"
+        :no-data-text="searched ? t('gpsHistory.noData') : t('gpsHistory.notSearched')"
+        :min-width="1100"
+        small-headers
       >
+        <template #footer-info>
+          {{ t("gpsHistory.page", { hours: MAX_RANGE_HOURS, size: PAGE_SIZE }) }}
+        </template>
         <template #item.recordTime="{ value }">
-          <div class="text-no-wrap">{{ dateOnly(str(value)) }}</div>
-          <div class="text-caption text-medium-emphasis text-no-wrap">
-            {{ timeMs(str(value)) }}
-          </div>
+          <span class="nowrap tabular">{{ dateOnly(str(value)) }}</span>
+          <span class="cell-sub nowrap tabular">{{ timeMs(str(value)) }}</span>
         </template>
         <template #item.record_no="{ value }">
-          <span class="font-mono">{{ str(value) || "—" }}</span>
+          <span class="font-mono mono-sm">{{ str(value) || "—" }}</span>
         </template>
         <template #item.type_data="{ item }">
-          <v-chip
+          <StatusBadge
             v-if="str(item.type_data)"
-            size="small"
-            variant="tonal"
-            :color="typeColor(str(item.type_data))"
-            class="font-mono font-weight-bold"
+            :tone="typeTone(str(item.type_data))"
+            class="font-mono"
           >
             {{ item.type_data }}
-          </v-chip>
-          <span v-else class="text-medium-emphasis">—</span>
-          <div
-            v-if="subCodeOf(item)"
-            class="font-mono text-caption text-medium-emphasis mt-1"
-          >
-            {{ subCodeOf(item) }}
-          </div>
+          </StatusBadge>
+          <span v-else class="muted">—</span>
+          <span v-if="subCodeOf(item)" class="cell-sub font-mono sub-code">{{ subCodeOf(item) }}</span>
         </template>
         <template #item.position="{ item }">
           <a
@@ -492,94 +483,158 @@ onMounted(async () => {
             :href="mapsUrl(item)"
             target="_blank"
             rel="noopener"
-            class="font-mono text-primary text-no-wrap"
+            class="font-mono mono-sm nowrap"
           >
             {{ coord(item.lat) }}, {{ coord(item.lon) }}
           </a>
-          <span v-else class="text-medium-emphasis">—</span>
+          <span v-else class="muted">—</span>
         </template>
         <template #item.speed="{ value }">
-          <span class="text-no-wrap">{{
-            num(value) == null ? "—" : t("dltHistory.kmh", { n: num(value) })
+          <span class="nowrap">{{
+            num(value) == null ? "—" : t("gpsHistory.kmh", { n: num(value) })
           }}</span>
         </template>
         <template #item.engine_status="{ value }">
-          <v-chip
-            v-if="typeof value === 'boolean' || value === 0 || value === 1"
-            size="small"
-            variant="tonal"
-            :color="value ? 'success' : 'grey'"
-            class="font-weight-bold"
-          >
+          <StatusBadge v-if="engineKnown(value)" :tone="value ? 'success' : 'neutral'">
             {{ value ? t("common.on") : t("common.off") }}
-          </v-chip>
-          <span v-else class="text-medium-emphasis">{{
-            str(value) || "—"
-          }}</span>
+          </StatusBadge>
+          <span v-else class="unknown">{{ str(value) || "—" }}</span>
         </template>
         <template #item.mileage="{ value }">
-          <span class="font-mono">{{
+          <span class="font-mono mono-sm">{{
             num(value) == null ? "—" : num(value)!.toLocaleString()
           }}</span>
         </template>
         <template #item.driver="{ item }">
-          <span :class="{ 'font-mono': isFep }">{{
-            driverOf(item) || "—"
-          }}</span>
+          <span :class="['text-sm', { 'font-mono': isFep }]">{{ driverOf(item) || "—" }}</span>
         </template>
         <template #item.delay="{ item }">
-          <span class="delay-text text-medium-emphasis text-no-wrap">{{
-            delayOf(item)
-          }}</span>
+          <span
+            :class="['delay-text', 'text-sm', 'nowrap', delayBand(item) && `delay--${delayBand(item)}`]"
+          >{{ delayOf(item) }}</span>
         </template>
         <template #item.view="{ item }">
-          <v-btn
-            size="small"
-            variant="outlined"
-            :title="t('dltHistory.viewTitle')"
+          <BaseButton
+            size="xs"
+            :aria-label="t('gpsHistory.viewTitle')"
+            :title="t('gpsHistory.viewTitle')"
             @click="openRow(item)"
           >
-            {{ t("lastStatus.view") }}
-          </v-btn>
+            {{ t("gpsHistory.view") }}
+          </BaseButton>
         </template>
-      </v-data-table>
+      </DataTable>
+    </BaseCard>
 
-      <v-divider />
-      <v-card-text class="d-flex flex-wrap align-center ga-3">
-        <span class="text-body-2 text-medium-emphasis">
-          {{ t("gpsHistory.page", { hours: MAX_RANGE_HOURS, size: PAGE_SIZE }) }}
-        </span>
-        <v-spacer />
-        <v-pagination
-          v-model="page"
-          :length="pageCount"
-          :total-visible="5"
-          density="comfortable"
-          variant="outlined"
-          active-color="primary"
-          size="small"
-        />
-      </v-card-text>
-    </v-card>
-
-    <p class="text-body-2 text-medium-emphasis mb-0">
-      {{ t("gpsHistory.footnote") }}
-    </p>
+    <p class="gw-footnote">{{ t("gpsHistory.footnote") }}</p>
 
     <GpsDataHistoryDrawer v-model="drawer" :row="selected" />
   </div>
 </template>
 
 <style scoped>
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.search__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gw-space-3);
+}
+/* The "to" field has a hint under it, so the dates row lines up at the top */
+.search__row--dates {
+  align-items: flex-start;
+}
+.search__row--dates :deep(.gw-date-range__field) {
+  flex: 1 1 190px;
+  max-width: 280px;
+}
+/* Same offset as a FormField label (13px line + 6px gap), so the button lines up with the fields */
+.search__submit {
+  padding-top: calc(var(--gw-font-size-xs) * var(--gw-line-height) + 6px);
+}
+.search__device {
+  flex: 2 1 260px;
+}
+.search__equip {
+  flex: 1 1 180px;
+}
+.seg-field {
+  flex: none;
+}
+.mono-input :deep(input) {
+  font-family: var(--gw-font-mono);
+  font-size: var(--gw-font-size-sm);
+}
+.readonly-field :deep(.v-field) {
+  background: var(--gw-surface-muted);
+}
+.range-error {
+  font-size: var(--gw-font-size-xs);
+}
+.api-note {
+  font-size: var(--gw-font-size-2xs);
+}
+.results__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gw-space-2);
+}
 .type-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-2);
+}
+.type-filter__select {
   min-width: 200px;
 }
-.rows :deep(td) {
-  vertical-align: top;
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+.type-filter__select :deep(.v-field) {
+  font-size: var(--gw-font-size-xs);
 }
-.rows :deep(.row--selected td) {
-  background: rgba(var(--v-theme-primary), 0.05);
+.alerts {
+  padding: var(--gw-space-3) var(--gw-space-4) 0;
+}
+.muted {
+  color: var(--gw-text-3);
+}
+.unknown {
+  color: var(--gw-disabled);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.sub-code {
+  margin-top: 2px;
+}
+.mono-sm,
+.text-sm {
+  font-size: var(--gw-font-size-xs);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.delay--warning {
+  color: var(--gw-badge-warning-fg);
+  font-weight: 600;
+}
+.delay--error {
+  color: var(--gw-danger);
+  font-weight: 600;
 }
 </style>
