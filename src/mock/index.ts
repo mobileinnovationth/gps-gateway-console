@@ -262,7 +262,7 @@ const GROUPS: [string, string][] = [
   ["PROXY", "PROXY_"],
   ["USER_MANAGEMENT", "USER_"],
   ["SYSTEM_MONITOR", "SYSTEM_MONITOR_"],
-  ["SYSTEM_CONFIG", "SYSTEM_CONFIG_"],
+  ["SYSTEM_CONFIG", "CONFIG_"],
   ["ACCOUNT", "ACCOUNT_"],
 ];
 const menus = GROUPS.map(([code, prefix], gi) => {
@@ -273,7 +273,7 @@ const menus = GROUPS.map(([code, prefix], gi) => {
     parent_menu_id: null,
     sort_order: gi + 1,
     children: pages
-      .filter((p) => p.code.startsWith(prefix) && !(prefix === "SYSTEM_" && p.code.startsWith("SYSTEM_MONITOR_")))
+      .filter((p) => p.code.startsWith(prefix) || (code === "SYSTEM_MONITOR" && p.code.startsWith("SYSMON_")))
       .map((p, i) => ({ menu_id: id + i + 1, menu_code: p.code, parent_menu_id: id, route: p.path, sort_order: i + 1, permissions: PERMS })),
   };
 });
@@ -309,15 +309,15 @@ const ids = (...codes: string[]) => codes.map(permId);
 function availableOf(code: string) {
   if (code === "DEVICE_MASTER") return ids("VIEW", "CREATE", "UPDATE", "DELETE", "EXPORT");
   if (code === "PROXY_ASSIGN_DESTINATION") return ids("VIEW", "CREATE", "UPDATE", "DELETE");
-  if (/^(USER_CHANGE_PASSWORD|USER_ROLES_PERMISSIONS|ACCOUNT_|SYSTEM_CONFIG_)/.test(code)) return ids("VIEW", "UPDATE");
+  if (/^(USER_CHANGE_PASSWORD|USER_ROLES_PERMISSIONS|ACCOUNT_|CONFIG_)/.test(code)) return ids("VIEW", "UPDATE");
   if (code === "MONITORING_DEVICE_DATA_TRANSMISSION" || code === "PROXY_SUPPORT" || code === "DASHBOARD_HOME") return ids("VIEW");
-  if (/^(MONITORING_|DEVICE_PROVIDER|PROXY_DEVICE_REGISTRATION|SYSTEM_MONITOR_AUDIT)/.test(code)) return ids("VIEW", "EXPORT");
+  if (/^(MONITORING_|DEVICE_PROVIDER|PROXY_DEVICE_REGISTRATION|SYSMON_AUDIT)/.test(code)) return ids("VIEW", "EXPORT");
   return ids("VIEW");
 }
 /** Menus only some roles may get (null = any role) */
 function allowedRolesOf(code: string) {
-  if (code === "USER_REGISTER" || code === "USER_ROLES_PERMISSIONS" || code.startsWith("SYSTEM_CONFIG_")) return ["SUPER_ADMIN"];
-  if (code.startsWith("SYSTEM_MONITOR_")) return ["SUPER_ADMIN", "ADMIN"];
+  if (code === "USER_REGISTER" || code === "USER_ROLES_PERMISSIONS" || code.startsWith("CONFIG_")) return ["SUPER_ADMIN"];
+  if (code.startsWith("SYSTEM_MONITOR_") || code.startsWith("SYSMON_")) return ["SUPER_ADMIN", "ADMIN"];
   return null;
 }
 /** Current grants: role_id → menu_code → permission_ids (seeded like role_permissions_seed.sql) */
