@@ -4,6 +4,13 @@ import { i18n } from "@/i18n";
 
 export * from "./http";
 export type * from "./types";
+// System Monitor: one file per page
+export * from "./sysmon/appStatus";
+export * from "./sysmon/auditLog";
+export * from "./sysmon/proxySystem";
+export * from "./sysmon/transactionLog";
+// System Configuration
+export * from "./config";
 
 /** Query string from the set (non-empty) values of `params`. */
 const queryString = (params: object) =>
@@ -68,6 +75,7 @@ export const userApi = {
   /** Roles the caller may assign (lower than their own). */
   roles: async () =>
     (await getData<T.RoleResponse[]>("/roles")).map((r) => ({
+      id: r.role_id ?? r.roleId ?? r.id,
       code: r.code ?? r.role_code ?? r.roleCode ?? "",
       name: r.name ?? r.role_name ?? r.roleName ?? r.code ?? r.role_code ?? r.roleCode ?? "",
       role_level: r.role_level ?? r.roleLevel ?? r.level,
@@ -75,13 +83,13 @@ export const userApi = {
 };
 
 export const roleApi = {
-  /** Permissions granted to the role. */
+  /** Menu × permission grid of the role: columns, menus with available / granted / allowed_roles. */
   permissions: (roleId: number | string) =>
     getData<T.RolePermissionsResponse>(`/roles/${roleId}/permissions`),
-  /** Replace the role's permissions. */
+  /** Replace the role's grants with the given (menu, permission) pairs. */
   updatePermissions: (roleId: number | string, body: T.RolePermissionsUpdateRequest) =>
     request<T.MessageResponse>(`/roles/${roleId}/permissions`, {
-      method: "POST",
+      method: "PUT",
       body,
     }),
 };

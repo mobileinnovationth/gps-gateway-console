@@ -67,6 +67,9 @@ export interface UserListResponse {
 
 /** GET /roles row as sent by the backend (field names not fixed yet). */
 export interface RoleResponse {
+  role_id?: number;
+  roleId?: number;
+  id?: number;
   code?: string;
   role_code?: string;
   roleCode?: string;
@@ -80,6 +83,8 @@ export interface RoleResponse {
 
 /** GET /roles: roles below the caller's level (roles.role_level). */
 export interface RoleOption {
+  /** role_id, for /roles/:roleId/permissions */
+  id?: number;
   code: string;
   name: string;
   role_level?: number;
@@ -109,12 +114,29 @@ export interface MenuResponse {
   children?: MenuResponse[];
 }
 
-/** GET /roles/:roleId/permissions: permissions currently granted to the role. */
-export type RolePermissionsResponse = PermissionResponse[];
+/** One menu row of GET /roles/:roleId/permissions. Roots (parent_menu_id null) are groups. */
+export interface RoleMenuPermission {
+  menu_id: number;
+  parent_menu_id: number | null;
+  menu_code: string;
+  sort_order?: number;
+  /** permission_ids this menu offers (columns that can be ticked) */
+  available: number[];
+  /** permission_ids the role has on this menu now */
+  granted: number[];
+  /** Only these roles may get this menu (null = any); the page locks the row for other roles */
+  allowed_roles?: string[] | null;
+}
 
-/** POST /roles/:roleId/permissions: replaces the role's permissions with this set. */
+/** GET /roles/:roleId/permissions (Roles & Permissions design): the columns and the menu tree, flattened. */
+export interface RolePermissionsResponse {
+  permissions: PermissionResponse[];
+  menus: RoleMenuPermission[];
+}
+
+/** PUT /roles/:roleId/permissions: replaces the role's grants with these (menu, permission) pairs. */
 export interface RolePermissionsUpdateRequest {
-  permission_ids: number[];
+  permissions: { menuId: number; permissionId: number }[];
 }
 
 // category / provider

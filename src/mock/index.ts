@@ -6,17 +6,9 @@
 import dayjs, { type Dayjs } from "dayjs";
 import { pages } from "@/config/menu";
 
-type Json = unknown;
-interface Ctx {
-  method: string;
-  path: string;
-  query: URLSearchParams;
-  body: any;
-}
-type Handler = (ctx: Ctx, params: string[]) => Json | MockReply;
-class MockReply {
-  constructor(public status: number, public body: Json) {}
-}
+import { fail, msg, MockReply, ok, type Handler, type Json } from "./kit";
+import { configRoutes } from "./config";
+import { sysmonRoutes } from "./sysmon";
 
 // ---------- helpers ----------
 let seed = 20261221;
@@ -32,10 +24,6 @@ const pick = <T>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
 const F = "YYYY-MM-DD HH:mm:ss";
 const fmt = (d: Dayjs) => d.format(F);
 const now = () => dayjs();
-const ok = <T>(data: T, extra: object = {}) => ({ success: true, code: "SUCCESS", message: "OK", data, ...extra });
-const msg = (message = "OK") => ({ success: true, code: "SUCCESS", message });
-const fail = (status: number, message: string, code = "ERROR") =>
-  new MockReply(status, { success: false, code, message });
 function paged<T>(rows: T[], page = 1, pageSize = 50) {
   const p = Math.max(1, Number(page) || 1);
   const s = Math.max(1, Number(pageSize) || 50);
@@ -292,10 +280,10 @@ const menus = GROUPS.map(([code, prefix], gi) => {
 
 // ---------- users ----------
 const ROLE_LIST = [
-  { code: "SUPER_ADMIN", name: "Super Admin", role_level: 1 },
-  { code: "ADMIN", name: "Admin", role_level: 2 },
-  { code: "OPERATOR", name: "Operator", role_level: 3 },
-  { code: "VIEWER", name: "Viewer", role_level: 4 },
+  { role_id: 1, code: "SUPER_ADMIN", name: "Super Admin", role_level: 1 },
+  { role_id: 2, code: "ADMIN", name: "Administrator", role_level: 2 },
+  { role_id: 3, code: "OPERATOR", name: "Operator", role_level: 3 },
+  { role_id: 4, code: "VIEWER", name: "Viewer", role_level: 4 },
 ];
 let nextUserId = 10;
 const users = [
@@ -314,7 +302,59 @@ const users = [
   must_change_password: i === 3,
   last_login_at: i === 2 ? null : fmt(now().subtract(int(1, 5000), "minute")),
 }));
-const rolePerms: Record<string, number[]> = { "1": [1, 2, 3, 4, 5], "2": [1, 2, 3, 4], "3": [1, 2], "4": [1] };
+// ---------- role permissions (Roles & Permissions design) ----------
+const permId = (code: string) => PERMS.find((x) => x.permission_code === code)!.permission_id;
+const ids = (...codes: string[]) => codes.map(permId);
+/** Permissions a menu offers, by menu code (as in the design's mock) */
+function availableOf(code: string) {
+  if (code === "DEVICE_MASTER") return ids("VIEW", "CREATE", "UPDATE", "DELETE", "EXPORT");
+  if (code === "PROXY_ASSIGN_DESTINATION") return ids("VIEW", "CREATE", "UPDATE", "DELETE");
+  if (/^(USER_CHANGE_PASSWORD|USER_ROLES_PERMISSIONS|ACCOUNT_|SYSTEM_CONFIG_)/.test(code)) return ids("VIEW", "UPDATE");
+  if (code === "MONITORING_DEVICE_DATA_TRANSMISSION" || code === "PROXY_SUPPORT" || code === "DASHBOARD_HOME") return ids("VIEW");
+  if (/^(MONITORING_|DEVICE_PROVIDER|PROXY_DEVICE_REGISTRATION|SYSTEM_MONITOR_AUDIT)/.test(code)) return ids("VIEW", "EXPORT");
+  return ids("VIEW");
+}
+/** Menus only some roles may get (null = any role) */
+function allowedRolesOf(code: string) {
+  if (code === "USER_REGISTER" || code === "USER_ROLES_PERMISSIONS" || code.startsWith("SYSTEM_CONFIG_")) return ["SUPER_ADMIN"];
+  if (code.startsWith("SYSTEM_MONITOR_")) return ["SUPER_ADMIN", "ADMIN"];
+  return null;
+}
+/** Current grants: role_id → menu_code → permission_ids (seeded like role_permissions_seed.sql) */
+const rolePerms: Record<string, Record<string, number[]>> = {};
+for (const r of ROLE_LIST.slice(1)) {
+  const grants: Record<string, number[]> = {};
+  for (const g of menus) for (const m of g.children) {
+    const avail = availableOf(m.menu_code);
+    const allowed = allowedRolesOf(m.menu_code);
+    if (allowed && !allowed.includes(r.code)) continue;
+    let give = avail.filter((x) => x === permId("VIEW") || x === permId("EXPORT"));
+    if (m.menu_code === "USER_CHANGE_PASSWORD" && r.code === "VIEWER") give = [];
+    if (r.code !== "VIEWER" && (m.menu_code === "DEVICE_MASTER" || m.menu_code === "PROXY_ASSIGN_DESTINATION")) give = avail;
+    if (m.menu_code.startsWith("ACCOUNT_") || (r.code === "ADMIN" && m.menu_code === "USER_CHANGE_PASSWORD")) give = avail;
+    if (give.length) grants[m.menu_code] = give;
+  }
+  rolePerms[r.role_id] = grants;
+}
+function rolePermissions(roleId: string) {
+  const role = ROLE_LIST.find((r) => String(r.role_id) === roleId);
+  if (!role || role.code === "SUPER_ADMIN") return null;
+  const grants = rolePerms[roleId] ?? {};
+  const rows = menus.flatMap((g) => [
+    { menu_id: g.menu_id, parent_menu_id: null, menu_code: g.menu_code, sort_order: g.sort_order, available: [] as number[], granted: [] as number[], allowed_roles: null as string[] | null },
+    ...g.children.map((m) => ({
+      menu_id: m.menu_id,
+      parent_menu_id: g.menu_id,
+      menu_code: m.menu_code,
+      sort_order: m.sort_order,
+      available: availableOf(m.menu_code),
+      granted: grants[m.menu_code] ?? [],
+      allowed_roles: allowedRolesOf(m.menu_code),
+    })),
+  ]);
+  return { permissions: [...PERMS].sort((a, b) => ORDER.indexOf(a.permission_code) - ORDER.indexOf(b.permission_code)), menus: rows };
+}
+const ORDER = ["VIEW", "CREATE", "UPDATE", "DELETE", "EXPORT"];
 
 // ---------- generators ----------
 function deviceLastStatus() {
@@ -826,10 +866,26 @@ const routes: [string, RegExp, Handler][] = [
     return ok(u);
   }],
   ["GET", /^\/roles$/, () => ok(ROLE_LIST.slice(1))],
-  ["GET", /^\/roles\/(\w+)\/permissions$/, (_, [id]) => ok(PERMS.filter((p) => (rolePerms[id] ?? [1]).includes(p.permission_id)))],
-  ["POST", /^\/roles\/(\w+)\/permissions$/, ({ body }, [id]) => {
-    rolePerms[id] = body.permission_ids ?? [];
-    return msg("Permissions updated");
+  ["GET", /^\/roles\/(\w+)\/permissions$/, (_, [id]) => {
+    const data = rolePermissions(id);
+    return data ? ok(data) : fail(404, "role not found", "ROLE_NOT_FOUND");
+  }],
+  ["PUT", /^\/roles\/(\w+)\/permissions$/, ({ body }, [id]) => {
+    const data = rolePermissions(id);
+    if (!data) return fail(404, "role not found", "ROLE_NOT_FOUND");
+    const byId = new Map(data.menus.map((m) => [m.menu_id, m]));
+    const grants: Record<string, number[]> = {};
+    for (const { menuId, permissionId } of body.permissions ?? []) {
+      const m = byId.get(menuId);
+      if (!m) return fail(400, `invalid role permission input: menuId ${menuId} not found or inactive`, "ROLE_PERMISSION_INVALID");
+      if (!m.available.includes(permissionId)) {
+        const code = PERMS.find((x) => x.permission_id === permissionId)?.permission_code ?? permissionId;
+        return fail(400, `invalid role permission input: permission ${code} is not available for menu ${m.menu_code}`, "ROLE_PERMISSION_INVALID");
+      }
+      (grants[m.menu_code] ??= []).push(permissionId);
+    }
+    rolePerms[id] = grants;
+    return msg("role permissions updated");
   }],
   ["GET", /^\/dashboard$/, () => dashboard()],
   ["GET", /^\/dashboard\/proxy-models$/, ({ query }) => {
@@ -1027,6 +1083,8 @@ const routes: [string, RegExp, Handler][] = [
       };
     }))],
   ["POST", /^\/provider\/device\/history$/, ({ body }) => gpsHistory(body)],
+  ...sysmonRoutes,
+  ...configRoutes,
 ];
 
 /** Stand-in for `fetch(BASE_URL + path, init)` */

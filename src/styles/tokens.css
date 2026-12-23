@@ -50,6 +50,8 @@
   --gw-disabled: #9AA3AF;
   /* Behind dialogs */
   --gw-overlay: rgba(20, 24, 32, 0.45);
+  /* Shadow of a bar stuck to the bottom of the page (e.g. unsaved changes) */
+  --gw-shadow-bar: 0 -6px 20px rgba(0, 0, 0, 0.06);
   --gw-on-primary: #FFFFFF;
 
   /* Badges: background / text */

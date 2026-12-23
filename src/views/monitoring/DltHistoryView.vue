@@ -94,7 +94,7 @@ const QUICK_HOURS: Record<Exclude<Quick, "custom">, number> = {
 };
 
 const { t } = useI18n();
-const { item: menuItem } = usePermission();
+const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 const heading = usePageHeading();
 
@@ -493,6 +493,7 @@ watch(
           </div>
         </div>
         <BaseButton
+          v-if="can('export')"
           size="xs"
           :loading="exporting"
           :disabled="!rows.length"

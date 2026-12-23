@@ -4,11 +4,12 @@ import type { RouteLocationRaw } from "vue-router";
 /**
  * Text button from the design: 44px high, 8px corners, 15px text.
  * primary = solid blue, secondary = white with a grey border, danger = solid red,
- * outline-primary / outline-danger = white with a blue / red border (e.g. "เปิดกลับมา", "ลองใหม่").
+ * outline-primary / outline-danger = white with a blue / red border (e.g. "เปิดกลับมา", "ลองใหม่"),
+ * warning / outline-warning = solid orange / white with an orange border (e.g. "คืนค่าเริ่มต้น" and its confirm).
  */
 withDefaults(
   defineProps<{
-    variant?: "primary" | "secondary" | "danger" | "outline-primary" | "outline-danger";
+    variant?: "primary" | "secondary" | "danger" | "warning" | "outline-primary" | "outline-danger" | "outline-warning";
     /** mdi icon shown before the text */
     icon?: string;
     /** sm = 40px (inside table rows), xs = 36px (inside list rows) */
@@ -26,7 +27,7 @@ withDefaults(
 <template>
   <v-btn
     :class="['gw-btn', `gw-btn--${variant}`, `gw-btn--${size}`]"
-    :variant="variant === 'primary' || variant === 'danger' ? 'flat' : 'outlined'"
+    :variant="variant === 'primary' || variant === 'danger' || variant === 'warning' ? 'flat' : 'outlined'"
     :color="variant === 'primary' || variant === 'outline-primary' ? 'primary' : variant === 'danger' || variant === 'outline-danger' ? 'error' : undefined"
     :prepend-icon="icon"
     :loading="loading"
@@ -71,9 +72,20 @@ withDefaults(
   background: var(--gw-surface);
   border-color: var(--gw-danger);
 }
+.gw-btn--warning {
+  color: var(--gw-on-primary);
+  background: var(--gw-warning-accent);
+  font-weight: 600;
+}
+.gw-btn--outline-warning {
+  color: var(--gw-badge-warning-fg);
+  background: var(--gw-surface);
+  border-color: var(--gw-warning-border-strong);
+}
 /* Disabled solid buttons go grey, as in the design */
 .gw-btn--primary.v-btn--disabled,
-.gw-btn--danger.v-btn--disabled {
+.gw-btn--danger.v-btn--disabled,
+.gw-btn--warning.v-btn--disabled {
   background: var(--gw-disabled) !important;
   color: var(--gw-on-primary) !important;
   opacity: 1;

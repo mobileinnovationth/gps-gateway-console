@@ -4,7 +4,7 @@
  * "range over 24 hours" alert or the "event lines" note.
  * danger boxes are role="alert", the rest role="status". The optional title is bold.
  */
-withDefaults(defineProps<{ tone?: "warning" | "danger" | "info" | "neutral"; title?: string }>(), {
+withDefaults(defineProps<{ tone?: "warning" | "danger" | "info" | "neutral" | "success"; title?: string }>(), {
   tone: "warning",
   title: undefined,
 });
@@ -38,6 +38,10 @@ withDefaults(defineProps<{ tone?: "warning" | "danger" | "info" | "neutral"; tit
 .gw-notice--info {
   color: var(--gw-primary);
   background: var(--gw-primary-soft);
+}
+.gw-notice--success {
+  color: var(--gw-badge-success-fg);
+  background: var(--gw-badge-success-bg);
 }
 .gw-notice--neutral {
   color: var(--gw-text-2);

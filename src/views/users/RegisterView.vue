@@ -2,9 +2,15 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, userApi, type RoleOption, type UserListItem } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import FormField from "@/components/ui/FormField.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { generatePassword, PASSWORD_MIN, passwordChecks } from "@/utils/password";
 
 const { t } = useI18n();
+const heading = usePageHeading();
 
 type Field = "username" | "fullName" | "email" | "role";
 
@@ -44,9 +50,9 @@ onMounted(loadRoles);
 
 // ---- Validation (same limits as POST /users/register) ----
 const fields = computed(() => [
-  { key: "username" as const, label: t("register.username"), type: "text", max: 100, hint: t("register.usernameHint"), mono: true },
-  { key: "fullName" as const, label: t("register.fullName"), type: "text", max: 255, hint: t("register.fullNameHint") },
-  { key: "email" as const, label: t("register.email"), type: "email", max: 255, hint: t("register.emailHint") },
+  { key: "username" as const, label: t("register.username"), required: true, type: "text", max: 100, hint: t("register.usernameHint"), mono: true },
+  { key: "fullName" as const, label: t("register.fullName"), required: true, type: "text", max: 255, hint: t("register.fullNameHint") },
+  { key: "email" as const, label: t("register.email"), required: false, type: "email", max: 255, hint: t("register.emailHint") },
 ]);
 
 function check() {
@@ -82,6 +88,7 @@ const rules = computed(() =>
   })),
 );
 const pwOk = computed(() => rules.value.every((r) => r.ok));
+const pwPolicyBad = computed(() => tried.value && !!password.value && !pwOk.value);
 
 function edit(k: Field) {
   if (errs.value[k]) errs.value = { ...errs.value, [k]: undefined };
@@ -148,198 +155,369 @@ const roleName = (code: string) => roles.value.find((r) => r.code === code)?.nam
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4 register">
-    <p class="text-medium-emphasis mb-0">{{ t("register.subtitle") }}</p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("register.subtitle") }}</template>
+  </PageHeader>
 
+  <div class="register">
     <!-- Form -->
     <template v-if="!created">
-      <v-alert v-if="apiErr" type="error" variant="tonal" density="compact">
+      <div v-if="apiErr" class="msg msg--error" role="alert">
         <strong>{{ apiErr.code }}</strong> · {{ apiErr.message }}
-      </v-alert>
+      </div>
 
-      <v-card>
-        <v-card-title class="text-subtitle-1 font-weight-bold">1. {{ t("register.account") }}</v-card-title>
-        <v-card-text>
-          <div class="grid">
-            <v-text-field
-              v-for="f in fields"
-              :key="f.key"
-              v-model="form[f.key]"
-              :label="f.label"
-              :type="f.type"
-              :maxlength="f.max"
-              :hint="f.hint"
-              persistent-hint
-              autocomplete="off"
-              :class="{ mono: f.mono }"
-              :error-messages="errs[f.key] ? [errs[f.key]!] : []"
-              @update:model-value="edit(f.key)"
-              @blur="touch(f.key)"
-            />
+      <!-- 1. Account -->
+      <section class="card" aria-labelledby="reg-account">
+        <h2 id="reg-account" class="card__title">1. {{ t("register.account") }}</h2>
+        <div class="field-grid">
+          <!-- help / error sits outside the <label> so it isn't read as part of the field's name -->
+          <div v-for="f in fields" :key="f.key" class="field">
+            <FormField :label="f.label" :required="f.required">
+              <v-text-field
+                v-model="form[f.key]"
+                :type="f.type"
+                :maxlength="f.max"
+                autocomplete="off"
+                :class="['gw-field', { 'font-mono': f.mono }]"
+                density="compact"
+                variant="outlined"
+                hide-details
+                :error="!!errs[f.key]"
+                :aria-invalid="!!errs[f.key]"
+                :aria-describedby="`reg-${f.key}-msg`"
+                @update:model-value="edit(f.key)"
+                @blur="touch(f.key)"
+              />
+            </FormField>
+            <span v-if="errs[f.key]" :id="`reg-${f.key}-msg`" class="field-msg field-msg--error">{{ errs[f.key] }}</span>
+            <span v-else :id="`reg-${f.key}-msg`" class="field-msg">{{ f.hint }}</span>
           </div>
-        </v-card-text>
-      </v-card>
+        </div>
+      </section>
 
-      <v-card>
-        <v-card-title class="text-subtitle-1 font-weight-bold">2. {{ t("register.tempPassword") }}</v-card-title>
-        <v-card-text class="d-flex flex-column ga-3">
-          <div class="d-flex flex-wrap ga-2 align-start">
+      <!-- 2. Temporary password -->
+      <section class="card card--tight" aria-labelledby="reg-password">
+        <h2 id="reg-password" class="card__title">2. {{ t("register.tempPassword") }}</h2>
+        <div class="pw-row">
+          <FormField :label="t('register.password')" required class="pw-row__field">
             <v-text-field
               v-model="password"
-              :label="t('register.password')"
               :type="showPw ? 'text' : 'password'"
               autocomplete="new-password"
-              class="mono pw"
+              class="gw-field font-mono"
+              density="compact"
+              variant="outlined"
+              hide-details
               :error="tried && !pwOk"
-              :error-messages="pwError ? [pwError] : []"
-              :hide-details="!pwError"
+              :aria-invalid="tried && !pwOk"
+              aria-describedby="reg-pw-rules reg-pw-msg"
               @update:model-value="apiErr = null"
               @blur="pwTouched = true"
             />
-            <v-btn variant="outlined" height="56" @click="showPw = !showPw">
-              {{ showPw ? t("register.hide") : t("register.show") }}
-            </v-btn>
-            <v-btn variant="outlined" height="56" @click="generate">{{ t("register.generate") }}</v-btn>
-          </div>
-          <ul class="rules">
-            <li v-for="r in rules" :key="r.text" :class="r.ok ? 'text-success' : 'text-medium-emphasis'">
-              {{ r.ok ? "✓" : "•" }} {{ r.text }}
-            </li>
-          </ul>
-          <div v-if="tried && password && !pwOk" class="text-body-2 text-error">
+          </FormField>
+          <BaseButton :aria-pressed="showPw" @click="showPw = !showPw">
+            {{ showPw ? t("register.hide") : t("register.show") }}
+          </BaseButton>
+          <BaseButton @click="generate">{{ t("register.generate") }}</BaseButton>
+        </div>
+        <ul id="reg-pw-rules" class="rules">
+          <li v-for="r in rules" :key="r.text" :class="{ 'rules__ok': r.ok }">
+            <span aria-hidden="true">{{ r.ok ? "✓" : "•" }}</span> {{ r.text }}
+          </li>
+        </ul>
+        <div id="reg-pw-msg" role="alert">
+          <span v-if="pwError" class="field-msg field-msg--error">{{ pwError }}</span>
+          <span v-else-if="pwPolicyBad" class="field-msg field-msg--error">
             PASSWORD_POLICY_INVALID · {{ t("register.err.policy") }}
-          </div>
-          <p class="text-body-2 text-medium-emphasis mb-0">{{ t("register.pwNote") }}</p>
-        </v-card-text>
-      </v-card>
+          </span>
+        </div>
+        <p class="gw-footnote">{{ t("register.pwNote") }}</p>
+      </section>
 
-      <v-card>
-        <v-card-title class="d-flex flex-wrap align-baseline justify-space-between ga-2">
-          <span class="text-subtitle-1 font-weight-bold">3. {{ t("register.role") }}</span>
-          <span class="text-body-2 text-medium-emphasis">{{ t("register.roleHint") }}</span>
-        </v-card-title>
-        <v-card-text>
-          <v-progress-linear v-if="rolesLoading" indeterminate class="mb-2" />
-          <v-alert v-else-if="rolesError" type="error" variant="tonal" density="compact" class="mb-2">
-            <div class="d-flex flex-wrap align-center ga-2">
-              <span>GET /roles · {{ rolesError }}</span>
-              <v-spacer />
-              <v-btn size="small" variant="outlined" @click="loadRoles">{{ t("common.refresh") }}</v-btn>
-            </div>
-          </v-alert>
-          <div v-else-if="!roles.length" class="text-body-2 text-medium-emphasis mb-2">
-            {{ t("register.noRoles") }}
-          </div>
-          <v-radio-group v-model="role" hide-details @update:model-value="edit('role')">
-            <div class="grid roles">
-              <label
-                v-for="r in roles"
-                :key="r.code"
-                class="role-box"
-                :class="{ 'role-box--on': role === r.code }"
-              >
-                <v-radio :value="r.code" density="compact" hide-details class="flex-grow-0" />
-                <span class="font-weight-bold">{{ r.name }}</span>
-                <span class="text-caption font-mono text-medium-emphasis">{{ r.code }}</span>
-              </label>
-            </div>
-          </v-radio-group>
-          <div v-if="errs.role" class="text-body-2 text-error mt-2">{{ errs.role }}</div>
-        </v-card-text>
-      </v-card>
+      <!-- 3. Role -->
+      <section class="card card--tight" aria-labelledby="reg-role">
+        <div class="card__head">
+          <h2 id="reg-role" class="card__title">3. {{ t("register.role") }}</h2>
+          <span class="hint">{{ t("register.roleHint") }}</span>
+        </div>
+        <v-progress-linear v-if="rolesLoading" indeterminate color="primary" :aria-label="t('common.loading')" />
+        <div v-else-if="rolesError" class="msg msg--error roles-error" role="alert">
+          <span>GET /roles · {{ rolesError }}</span>
+          <BaseButton variant="outline-danger" size="xs" @click="loadRoles">{{ t("common.refresh") }}</BaseButton>
+        </div>
+        <p v-else-if="!roles.length" class="gw-footnote">{{ t("register.noRoles") }}</p>
+        <div
+          v-if="roles.length"
+          class="role-grid"
+          role="radiogroup"
+          aria-labelledby="reg-role"
+          :aria-describedby="errs.role ? 'reg-role-msg' : undefined"
+        >
+          <label v-for="r in roles" :key="r.code" :class="['role-option', { 'role-option--on': role === r.code }]">
+            <input
+              v-model="role"
+              type="radio"
+              name="reg-role"
+              :value="r.code"
+              class="role-option__radio"
+              @change="edit('role')"
+            />
+            <span class="role-option__name">{{ r.name }}</span>
+            <span class="role-option__code font-mono">{{ r.code }}</span>
+          </label>
+        </div>
+        <span v-if="errs.role" id="reg-role-msg" class="field-msg field-msg--error" role="alert">{{ errs.role }}</span>
+      </section>
 
-      <div class="d-flex flex-wrap justify-end ga-2">
-        <v-btn variant="outlined" @click="reset">{{ t("register.reset") }}</v-btn>
-        <v-btn color="primary" :loading="saving" @click="submit">{{ t("register.submit") }}</v-btn>
+      <div class="actions actions--end">
+        <BaseButton @click="reset">{{ t("register.reset") }}</BaseButton>
+        <BaseButton variant="primary" :loading="saving" @click="submit">{{ t("register.submit") }}</BaseButton>
       </div>
     </template>
 
     <!-- Done -->
-    <v-card v-else>
-      <v-card-text class="d-flex flex-column ga-4">
-        <div class="d-flex align-center ga-3">
-          <v-avatar color="success" variant="tonal" size="32"><v-icon icon="mdi-check" /></v-avatar>
-          <span class="text-h6 font-weight-bold">{{ t("register.done.title") }}</span>
+    <section v-else class="card" aria-labelledby="reg-done">
+      <div class="done-head" role="status">
+        <span class="done-head__icon" aria-hidden="true"><v-icon icon="mdi-check" size="18" /></span>
+        <h2 id="reg-done" class="done-head__title">{{ t("register.done.title") }}</h2>
+      </div>
+      <dl class="summary">
+        <div>
+          <dt>{{ t("register.done.username") }}</dt>
+          <dd class="font-mono">{{ created.username }}</dd>
         </div>
-        <div class="grid summary">
-          <div>
-            <div class="text-caption text-medium-emphasis">{{ t("register.done.username") }}</div>
-            <span class="font-mono">{{ created.username }}</span>
-          </div>
-          <div>
-            <div class="text-caption text-medium-emphasis">{{ t("register.done.fullName") }}</div>
-            {{ created.full_name }}
-          </div>
-          <div>
-            <div class="text-caption text-medium-emphasis">{{ t("register.done.email") }}</div>
-            {{ created.email || "-" }}
-          </div>
-          <div>
-            <div class="text-caption text-medium-emphasis">{{ t("register.done.roles") }}</div>
-            {{ (created.roles ?? []).map((c) => `${roleName(c)} (${c})`).join(", ") }}
-          </div>
-          <div>
-            <div class="text-caption text-medium-emphasis">{{ t("register.done.status") }}</div>
-            <v-chip size="small" color="warning" variant="tonal">{{ t("register.done.mustChange") }}</v-chip>
-          </div>
+        <div>
+          <dt>{{ t("register.done.fullName") }}</dt>
+          <dd>{{ created.full_name }}</dd>
         </div>
-        <p class="text-body-2 text-medium-emphasis mb-0">{{ t("register.done.note") }}</p>
-        <div class="d-flex flex-wrap ga-2">
-          <v-btn color="primary" @click="again">{{ t("register.done.again") }}</v-btn>
-          <v-btn variant="outlined" to="/users/change-password">{{ t("register.done.toPassword") }}</v-btn>
+        <div>
+          <dt>{{ t("register.done.email") }}</dt>
+          <dd>{{ created.email || "-" }}</dd>
         </div>
-      </v-card-text>
-    </v-card>
+        <div>
+          <dt>{{ t("register.done.roles") }}</dt>
+          <dd>{{ (created.roles ?? []).map((c) => `${roleName(c)} (${c})`).join(", ") }}</dd>
+        </div>
+        <div>
+          <dt>{{ t("register.done.status") }}</dt>
+          <dd><StatusBadge tone="warning">{{ t("register.done.mustChange") }}</StatusBadge></dd>
+        </div>
+      </dl>
+      <p class="done-note">{{ t("register.done.note") }}</p>
+      <div class="actions">
+        <BaseButton variant="primary" @click="again">{{ t("register.done.again") }}</BaseButton>
+        <BaseButton to="/users/change-password">{{ t("register.done.toPassword") }}</BaseButton>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.grid {
+.register {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px var(--gw-space-5);
+  background: var(--gw-surface);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-card);
+}
+.card--tight {
+  gap: var(--gw-space-3);
+}
+.card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gw-space-2);
+}
+.card__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.hint {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+
+/* Result messages */
+.msg {
+  padding: 10px var(--gw-space-3);
+  border-radius: var(--gw-radius-control);
+  font-size: var(--gw-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.msg--error {
+  background: var(--gw-danger-soft);
+  color: var(--gw-danger);
+}
+.roles-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gw-space-2);
+}
+
+/* 1. Account */
+.field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  gap: var(--gw-space-3);
 }
-.grid.roles {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  width: 100%;
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
-.grid.summary {
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  padding: 12px 14px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.03);
+.field-msg {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
 }
-.pw {
+.field-msg--error {
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-danger);
+}
+
+/* 2. Password */
+.pw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gw-space-2);
+}
+.pw-row__field {
   flex: 1 1 260px;
 }
-.mono :deep(input) {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-}
-.font-mono {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-}
 .rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gw-space-1) var(--gw-space-3);
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 12px;
-  font-size: 13px;
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
 }
-.role-box {
+.rules__ok {
+  color: var(--gw-badge-success-fg);
+}
+#reg-pw-msg:empty {
+  display: none;
+}
+
+/* 3. Role */
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.role-option {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 8px 14px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
+  min-height: var(--gw-control-height);
+  padding: var(--gw-space-3) 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface);
   cursor: pointer;
 }
-.role-box--on {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.06);
+.role-option--on {
+  border-color: var(--gw-primary);
+  background: var(--gw-selected-row);
+}
+.role-option:focus-within {
+  outline: 2px solid var(--gw-primary);
+  outline-offset: 2px;
+}
+.role-option__radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--gw-primary);
+}
+.role-option__radio:focus-visible {
+  outline: none;
+}
+.role-option__name {
+  font-weight: 600;
+}
+.role-option__code {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-2);
+}
+.actions--end {
+  justify-content: flex-end;
+}
+
+/* Done */
+.done-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.done-head__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--gw-radius-pill);
+  background: var(--gw-badge-success-bg);
+  color: var(--gw-badge-success-fg);
+}
+.done-head__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--gw-space-3);
+  margin: 0;
+  padding: var(--gw-space-3) 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface-muted);
+  font-size: var(--gw-font-size-sm);
+}
+.summary dt {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.done-note {
+  margin: 0;
+  font-size: var(--gw-font-size-sm);
+  color: var(--gw-text-2);
+}
+
+@media (max-width: 600px) {
+  .rules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .actions--end > * {
+    flex: 1 1 auto;
+  }
 }
 </style>

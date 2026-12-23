@@ -179,6 +179,7 @@ export const pages: MenuItem[] = [
     path: "/users/register",
     name: "user-register",
     code: "USER_REGISTER",
+    ownHeader: true,
     component: () => import("@/views/users/RegisterView.vue"),
   },
   {
@@ -186,6 +187,7 @@ export const pages: MenuItem[] = [
     path: "/users/change-password",
     name: "user-change-password",
     code: "USER_CHANGE_PASSWORD",
+    ownHeader: true,
     component: () => import("@/views/users/ChangeUserPasswordView.vue"),
   },
   {
@@ -193,6 +195,7 @@ export const pages: MenuItem[] = [
     path: "/users/roles-permissions",
     name: "user-roles-permissions",
     code: "USER_ROLES_PERMISSIONS",
+    ownHeader: true,
     component: () => import("@/views/users/RolesPermissionsView.vue"),
   },
 
@@ -202,6 +205,7 @@ export const pages: MenuItem[] = [
     path: "/system-monitor/proxy-system",
     name: "sm-proxy-system",
     code: "SYSTEM_MONITOR_PROXY_SYSTEM",
+    ownHeader: true,
     component: () => import("@/views/system-monitor/ProxySystemView.vue"),
   },
   {
@@ -216,6 +220,7 @@ export const pages: MenuItem[] = [
     path: "/system-monitor/app-status",
     name: "sm-app-status",
     code: "SYSTEM_MONITOR_APP_STATUS",
+    ownHeader: true,
     component: () => import("@/views/system-monitor/AppStatusView.vue"),
   },
   {
@@ -223,6 +228,7 @@ export const pages: MenuItem[] = [
     path: "/system-monitor/transaction-log",
     name: "sm-transaction-log",
     code: "SYSTEM_MONITOR_TRANSACTION_LOG",
+    ownHeader: true,
     component: () => import("@/views/system-monitor/TransactionLogView.vue"),
   },
   {
@@ -230,6 +236,7 @@ export const pages: MenuItem[] = [
     path: "/system-monitor/audit-log",
     name: "sm-audit-log",
     code: "SYSTEM_MONITOR_AUDIT_LOG",
+    ownHeader: true,
     component: () => import("@/views/system-monitor/AuditLogView.vue"),
   },
 
@@ -240,6 +247,7 @@ export const pages: MenuItem[] = [
     name: "config-app",
     code: "SYSTEM_CONFIG_APP",
     component: () => import("@/views/config/AppView.vue"),
+    ownHeader: true,
   },
   {
     title: "Category",
@@ -247,6 +255,7 @@ export const pages: MenuItem[] = [
     name: "config-category",
     code: "SYSTEM_CONFIG_CATEGORY",
     component: () => import("@/views/config/CategoryView.vue"),
+    ownHeader: true,
   },
   {
     title: "Destination",
@@ -254,6 +263,7 @@ export const pages: MenuItem[] = [
     name: "config-destination",
     code: "SYSTEM_CONFIG_DESTINATION",
     component: () => import("@/views/config/DestinationView.vue"),
+    ownHeader: true,
   },
   {
     title: "Destination Schedule",
@@ -261,6 +271,7 @@ export const pages: MenuItem[] = [
     name: "config-destination-schedule",
     code: "SYSTEM_CONFIG_DESTINATION_SCHEDULE",
     component: () => import("@/views/config/DestinationScheduleView.vue"),
+    ownHeader: true,
   },
 
   // Account

@@ -2,7 +2,18 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, userApi, type RoleOption, type UserListItem, type UserListSummary } from "@/api";
+import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCard from "@/components/ui/BaseCard.vue";
+import BaseDialog from "@/components/ui/BaseDialog.vue";
+import DataTable from "@/components/ui/DataTable.vue";
+import FormField from "@/components/ui/FormField.vue";
+import NoticeBox from "@/components/ui/NoticeBox.vue";
+import PageHeader from "@/components/ui/PageHeader.vue";
+import SearchInput from "@/components/ui/SearchInput.vue";
+import SegmentedFilter from "@/components/ui/SegmentedFilter.vue";
+import StatusBadge from "@/components/ui/StatusBadge.vue";
 import { useNotify } from "@/composables/useNotify";
+import { usePageHeading } from "@/composables/usePageHeading";
 import { useAuthStore } from "@/stores/auth";
 import { formatDateTime } from "@/utils/format";
 import { generatePassword, PASSWORD_MIN, passwordChecks } from "@/utils/password";
@@ -10,6 +21,7 @@ import { generatePassword, PASSWORD_MIN, passwordChecks } from "@/utils/password
 const { t } = useI18n();
 const notify = useNotify();
 const auth = useAuthStore();
+const heading = usePageHeading();
 
 // ---- Users (GET /users: only roles below the caller) + roles the caller may assign (GET /roles) ----
 const users = ref<UserListItem[]>([]);
@@ -66,11 +78,12 @@ const tabs = computed(() => {
   const s = summary.value;
   const active = s?.ACTIVE ?? users.value.filter(isActive).length;
   const all = s?.ALL ?? users.value.length;
-  return [
-    { value: "active" as const, count: active },
-    { value: "disabled" as const, count: s?.INACTIVE ?? all - active },
-    { value: "all" as const, count: all },
-  ];
+  const counts: Record<Tab, number> = { active, disabled: s?.INACTIVE ?? all - active, all };
+  return (["active", "disabled", "all"] as const).map((value) => ({
+    value,
+    label: t(`userAdmin.tab.${value}`),
+    count: counts[value],
+  }));
 });
 
 const rows = computed(() => {
@@ -84,6 +97,16 @@ const rows = computed(() => {
     )
     .sort((a, b) => (b.role_level ?? 0) - (a.role_level ?? 0) || a.username.localeCompare(b.username));
 });
+
+// Fixed order (role level, then username), so no column sorting
+const headers = computed(() => [
+  { title: t("userAdmin.col.username"), key: "username", sortable: false },
+  { title: t("userAdmin.col.name"), key: "full_name", sortable: false },
+  { title: t("userAdmin.col.role"), key: "roles", sortable: false },
+  { title: t("userAdmin.col.status"), key: "status", sortable: false },
+  { title: t("userAdmin.col.lastLogin"), key: "last_login_at", sortable: false },
+  { title: t("userAdmin.col.actions"), key: "actions", sortable: false, align: "end" as const },
+]);
 
 const scope = computed(() =>
   t("userAdmin.scope", {
@@ -124,6 +147,10 @@ function open(m: Mode, u: UserListItem) {
   dialog.value = true;
 }
 
+function close() {
+  if (!saving.value) dialog.value = false;
+}
+
 function generate() {
   password.value = generatePassword();
   showPw.value = true;
@@ -131,14 +158,22 @@ function generate() {
 }
 
 const title = computed(() => {
-  const username = target.value?.username ?? "";
   if (mode.value === "status") {
-    return t(target.value && isActive(target.value) ? "userAdmin.disable.title" : "userAdmin.enable.title", { username });
+    return t(target.value && isActive(target.value) ? "userAdmin.disable.title" : "userAdmin.enable.title");
   }
-  return t(`userAdmin.${mode.value}.title`, { username });
+  return t(`userAdmin.${mode.value}.title`);
 });
 
-const roleName = (code: string) => roles.value.find((r) => r.code === code)?.name ?? code;
+// "username · name · [now ROLE ·] METHOD /path", as in the design
+const subtitle = computed(() => {
+  const u = target.value;
+  if (!u || mode.value === "status") return undefined;
+  const who = [u.username, u.full_name].filter(Boolean).join(" · ");
+  if (mode.value === "reset") return `${who} · POST /users/change-password`;
+  return `${who} · ${t("userAdmin.role.now", { role: u.roles?.[0] ?? "-" })} · PUT /users/${u.user_id}/roles`;
+});
+
+const sameRole = computed(() => !!target.value && role.value === target.value.roles?.[0]);
 
 async function confirm() {
   const u = target.value;
@@ -182,195 +217,258 @@ async function confirm() {
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-4">
-    <p class="text-medium-emphasis mb-0">{{ t("userAdmin.subtitle") }}</p>
+  <PageHeader :breadcrumb="heading.breadcrumb.value" :title="heading.title.value">
+    <template #description>{{ t("userAdmin.subtitle") }}</template>
+  </PageHeader>
 
-    <v-card>
-      <div class="d-flex flex-wrap align-center ga-3 pa-4">
-        <v-btn-toggle v-model="tab" mandatory class="segmented" :aria-label="t('userAdmin.col.status')">
-          <v-btn v-for="f in tabs" :key="f.value" :value="f.value" variant="text">
-            {{ t(`userAdmin.tab.${f.value}`) }}<span class="text-medium-emphasis ms-1">{{ f.count }}</span>
-          </v-btn>
-        </v-btn-toggle>
-        <v-spacer />
-        <v-text-field
-          v-model="search"
-          :placeholder="t('userAdmin.search')"
-          prepend-inner-icon="mdi-magnify"
-          density="compact"
-          hide-details
-          clearable
-          class="search"
-        />
+  <div class="page-stack">
+    <NoticeBox v-if="loadError" tone="danger">
+      <span class="load-error">
+        <span>GET /users · {{ loadError }}</span>
+        <BaseButton size="xs" icon="mdi-refresh" :loading="loading" @click="load">{{ t("common.refresh") }}</BaseButton>
+      </span>
+    </NoticeBox>
+
+    <BaseCard :label="t('userAdmin.listLabel')" flush>
+      <div class="toolbar">
+        <SegmentedFilter v-model="tab" :options="tabs" :label="t('userAdmin.col.status')" tabs />
+        <div class="toolbar__search">
+          <SearchInput v-model="search" :label="t('userAdmin.searchLabel')" :placeholder="t('userAdmin.search')" />
+        </div>
       </div>
 
-      <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mx-4 mb-4">
-        <div class="d-flex flex-wrap align-center ga-2">
-          <span>GET /users · {{ loadError }}</span>
-          <v-spacer />
-          <v-btn size="small" variant="outlined" @click="load">{{ t("common.refresh") }}</v-btn>
-        </div>
-      </v-alert>
-
-      <v-progress-linear v-if="loading" indeterminate />
-      <v-table class="users">
-        <thead>
-          <tr>
-            <th>{{ t("userAdmin.col.username") }}</th>
-            <th>{{ t("userAdmin.col.name") }}</th>
-            <th>{{ t("userAdmin.col.role") }}</th>
-            <th>{{ t("userAdmin.col.status") }}</th>
-            <th>{{ t("userAdmin.col.lastLogin") }}</th>
-            <th class="text-end">{{ t("userAdmin.col.actions") }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="u in rows" :key="u.user_id">
-            <td class="font-mono">{{ u.username }}</td>
-            <td>
-              <div>{{ u.full_name }}</div>
-              <div class="text-caption text-medium-emphasis">{{ u.email || "-" }}</div>
-            </td>
-            <td>
-              <v-chip
-                v-for="r in u.roles"
-                :key="r"
-                size="small"
-                color="primary"
-                variant="tonal"
-                class="font-mono font-weight-bold me-1"
-              >
-                {{ r }}
-              </v-chip>
-            </td>
-            <td>
-              <div class="d-flex flex-wrap ga-1">
-                <v-chip v-if="isActive(u)" size="small" color="success" variant="tonal">
-                  {{ t("userAdmin.status.active") }}
-                </v-chip>
-                <v-chip v-else size="small" variant="tonal">{{ t("userAdmin.status.disabled") }}</v-chip>
-                <v-chip v-if="u.must_change_password" size="small" color="warning" variant="tonal">
-                  {{ t("userAdmin.status.mustChange") }}
-                </v-chip>
-              </div>
-            </td>
-            <td class="text-no-wrap">{{ u.last_login_at ? formatDateTime(u.last_login_at) : "-" }}</td>
-            <td>
-              <div class="d-flex justify-end ga-2">
-                <v-btn size="small" variant="outlined" @click="open('reset', u)">
-                  {{ t("userAdmin.action.reset") }}
-                </v-btn>
-                <v-btn size="small" variant="outlined" @click="open('role', u)">
-                  {{ t("userAdmin.action.role") }}
-                </v-btn>
-                <v-btn
-                  size="small"
-                  variant="outlined"
-                  :color="isActive(u) ? 'error' : 'success'"
-                  @click="open('status', u)"
-                >
-                  {{ t(isActive(u) ? "userAdmin.action.disable" : "userAdmin.action.enable") }}
-                </v-btn>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="!loading && !rows.length">
-            <td colspan="6" class="text-center text-medium-emphasis py-6">{{ t("userAdmin.empty") }}</td>
-          </tr>
-        </tbody>
-      </v-table>
-
-      <v-divider />
-      <div class="text-body-2 text-medium-emphasis pa-4">{{ scope }}</div>
-    </v-card>
-
-    <v-dialog v-model="dialog" max-width="520" :persistent="saving">
-      <v-card v-if="target">
-        <v-card-title class="text-subtitle-1 font-weight-bold">{{ title }}</v-card-title>
-        <v-card-text class="d-flex flex-column ga-3">
-          <v-alert v-if="apiErr" type="error" variant="tonal" density="compact">
-            <strong>{{ apiErr.code }}</strong> · {{ apiErr.message }}
-          </v-alert>
-
-          <!-- Reset password -->
-          <template v-if="mode === 'reset'">
-            <div class="d-flex flex-wrap ga-2 align-start">
-              <v-text-field
-                v-model="password"
-                :label="t('password.new')"
-                :type="showPw ? 'text' : 'password'"
-                autocomplete="new-password"
-                class="font-mono pw"
-                :error="tried && !pwOk"
-                hide-details
-                autofocus
-                @update:model-value="apiErr = null"
-              />
-              <v-btn variant="outlined" height="56" @click="showPw = !showPw">
-                {{ showPw ? t("register.hide") : t("register.show") }}
-              </v-btn>
-              <v-btn variant="outlined" height="56" @click="generate">{{ t("register.generate") }}</v-btn>
-            </div>
-            <ul class="rules">
-              <li v-for="c in checks" :key="c.text" :class="c.ok ? 'text-success' : 'text-medium-emphasis'">
-                {{ c.ok ? "✓" : "•" }} {{ c.text }}
-              </li>
-            </ul>
-            <p class="text-body-2 text-medium-emphasis mb-0">{{ t("userAdmin.reset.note") }}</p>
-          </template>
-
-          <!-- Change role -->
-          <v-radio-group v-else-if="mode === 'role'" v-model="role" hide-details>
-            <v-radio v-for="r in roles" :key="r.code" :value="r.code">
-              <template #label>
-                <span class="font-weight-bold me-2">{{ r.name }}</span>
-                <span class="text-caption font-mono text-medium-emphasis">{{ r.code }}</span>
-              </template>
-            </v-radio>
-            <div v-if="!roles.length" class="text-body-2 text-medium-emphasis">{{ t("register.noRoles") }}</div>
-          </v-radio-group>
-
-          <!-- Enable / disable -->
-          <p v-else class="mb-0">
-            {{ t(isActive(target) ? "userAdmin.disable.text" : "userAdmin.enable.text") }}
-          </p>
-        </v-card-text>
-        <v-card-actions class="pa-4 pt-0">
-          <v-spacer />
-          <v-btn variant="text" :disabled="saving" @click="dialog = false">{{ t("common.cancel") }}</v-btn>
-          <v-btn
-            variant="flat"
-            :color="mode === 'status' && isActive(target) ? 'error' : 'primary'"
-            :loading="saving"
-            @click="confirm"
-          >
-            {{
-              mode === "status"
-                ? t(isActive(target) ? "userAdmin.action.disable" : "userAdmin.action.enable")
-                : t("common.save")
-            }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+      <DataTable
+        :headers="headers"
+        :items="rows"
+        item-value="user_id"
+        :loading="loading"
+        :no-data-text="t(search.trim() ? 'userAdmin.noMatch' : 'userAdmin.empty')"
+        :row-class="(u) => (isActive(u) ? undefined : 'row--off')"
+        :min-width="900"
+        small-headers
+        class="users"
+      >
+        <template #footer-info>{{ scope }}</template>
+        <template #item.username="{ item }">
+          <span class="font-mono">{{ item.username }}</span>
+        </template>
+        <template #item.full_name="{ item }">
+          {{ item.full_name }}
+          <span class="cell-sub">{{ item.email || "-" }}</span>
+        </template>
+        <template #item.roles="{ item }">
+          <span class="badges">
+            <StatusBadge v-for="r in item.roles" :key="r" tone="primary" class="font-mono">{{ r }}</StatusBadge>
+          </span>
+        </template>
+        <template #item.status="{ item }">
+          <span class="badges">
+            <StatusBadge :tone="isActive(item) ? 'success' : 'neutral'">
+              {{ t(isActive(item) ? "userAdmin.status.active" : "userAdmin.status.disabled") }}
+            </StatusBadge>
+            <StatusBadge v-if="item.must_change_password" tone="warning">
+              {{ t("userAdmin.status.mustChange") }}
+            </StatusBadge>
+          </span>
+        </template>
+        <template #item.last_login_at="{ item }">
+          <span class="last-login">{{ item.last_login_at ? formatDateTime(item.last_login_at) : "-" }}</span>
+        </template>
+        <template #item.actions="{ item }">
+          <span class="row-actions">
+            <BaseButton size="xs" @click="open('reset', item)">{{ t("userAdmin.action.reset") }}</BaseButton>
+            <BaseButton size="xs" @click="open('role', item)">{{ t("userAdmin.action.role") }}</BaseButton>
+            <BaseButton
+              v-if="isActive(item)"
+              size="xs"
+              variant="outline-danger"
+              class="toggle-btn toggle-btn--off"
+              @click="open('status', item)"
+            >
+              {{ t("userAdmin.action.disable") }}
+            </BaseButton>
+            <BaseButton v-else size="xs" class="toggle-btn toggle-btn--on" @click="open('status', item)">
+              {{ t("userAdmin.action.enable") }}
+            </BaseButton>
+          </span>
+        </template>
+      </DataTable>
+    </BaseCard>
   </div>
+
+  <BaseDialog
+    :open="dialog && !!target"
+    :title="title"
+    :subtitle="subtitle"
+    :max-width="mode === 'status' ? 480 : 600"
+    :close-disabled="saving"
+    @close="close"
+  >
+    <template v-if="target">
+      <NoticeBox v-if="apiErr" tone="danger">
+        <span><strong>{{ apiErr.code }}</strong> · {{ apiErr.message }}</span>
+      </NoticeBox>
+
+      <!-- Reset password -->
+      <template v-if="mode === 'reset'">
+        <div class="pw-row">
+          <FormField :label="t('userAdmin.reset.password')" required class="pw-row__field">
+            <v-text-field
+              v-model="password"
+              :type="showPw ? 'text' : 'password'"
+              autocomplete="new-password"
+              class="gw-field font-mono"
+              density="compact"
+              variant="outlined"
+              :error="tried && !pwOk"
+              :aria-invalid="tried && !pwOk"
+              aria-describedby="pw-rules"
+              hide-details
+              autofocus
+              @update:model-value="apiErr = null"
+            >
+              <template #append-inner>
+                <v-btn
+                  :icon="showPw ? 'mdi-eye-off' : 'mdi-eye'"
+                  :aria-label="showPw ? t('register.hide') : t('register.show')"
+                  :aria-pressed="showPw"
+                  variant="text"
+                  size="small"
+                  density="comfortable"
+                  class="pw-eye"
+                  @click="showPw = !showPw"
+                />
+              </template>
+            </v-text-field>
+          </FormField>
+          <BaseButton @click="generate">{{ t("register.generate") }}</BaseButton>
+        </div>
+        <ul id="pw-rules" class="rules">
+          <li v-for="c in checks" :key="c.text" :class="{ 'rules__ok': c.ok }">
+            <span aria-hidden="true">{{ c.ok ? "✓" : "•" }}</span> {{ c.text }}
+          </li>
+        </ul>
+        <NoticeBox tone="warning">{{ t("userAdmin.reset.note") }}</NoticeBox>
+      </template>
+
+      <!-- Change role -->
+      <template v-else-if="mode === 'role'">
+        <div role="radiogroup" :aria-label="title" class="role-list">
+          <label v-for="r in roles" :key="r.code" :class="['role-opt', { 'role-opt--on': role === r.code }]">
+            <input v-model="role" type="radio" name="user-role" :value="r.code" class="role-opt__radio" />
+            <span class="role-opt__name">{{ r.name }}</span>
+            <span class="role-opt__code font-mono">{{ r.code }}</span>
+          </label>
+          <p v-if="!roles.length" class="gw-footnote">{{ t("register.noRoles") }}</p>
+        </div>
+        <p class="gw-footnote">{{ t(sameRole ? "userAdmin.role.same" : "userAdmin.role.note") }}</p>
+      </template>
+
+      <!-- Enable / disable -->
+      <template v-else>
+        <p class="confirm-text">
+          {{ t(isActive(target) ? "userAdmin.disable.text" : "userAdmin.enable.text", { username: target.username }) }}
+        </p>
+        <p class="gw-footnote font-mono">PATCH /users/{{ target.user_id }}/status</p>
+      </template>
+    </template>
+
+    <template #actions>
+      <BaseButton :disabled="saving" @click="close">{{ t("common.cancel") }}</BaseButton>
+      <BaseButton
+        :variant="mode === 'status' && target && isActive(target) ? 'danger' : 'primary'"
+        :loading="saving"
+        class="gw-dialog-btn--wide"
+        @click="confirm"
+      >
+        {{
+          mode === "reset"
+            ? t("userAdmin.action.reset")
+            : mode === "role"
+              ? t("userAdmin.role.save")
+              : title
+        }}
+      </BaseButton>
+    </template>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.search {
-  flex: 0 1 320px;
-  min-width: 200px;
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gw-space-4);
 }
-.users td {
-  padding-top: 10px !important;
-  padding-bottom: 10px !important;
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gw-space-2);
 }
-.font-mono,
-.font-mono :deep(input) {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
+
+/* Tabs + search above the table */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: var(--gw-space-4) var(--gw-space-5);
 }
-.pw {
-  flex: 1 1 220px;
+.toolbar__search {
+  flex: 0 1 300px;
+  min-width: 220px;
+}
+
+/* Table cells */
+.users :deep(.v-data-table__td) {
+  vertical-align: middle;
+}
+.users :deep(tr.row--off > td) {
+  background: var(--gw-surface-muted);
+  color: var(--gw-text-3);
+}
+.cell-sub {
+  display: block;
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-3);
+}
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--gw-space-1);
+}
+.last-login {
+  color: var(--gw-text-2);
+  white-space: nowrap;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+.toggle-btn--off {
+  border-color: var(--gw-danger-border);
+}
+.toggle-btn--on {
+  color: var(--gw-badge-success-fg);
+  border-color: color-mix(in srgb, var(--gw-badge-success-fg) 40%, var(--gw-surface));
+}
+
+/* Reset password */
+.pw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gw-space-2);
+}
+.pw-row__field {
+  flex: 1 1 260px;
+}
+.pw-eye {
+  color: var(--gw-text-3);
 }
 .rules {
   margin: 0;
@@ -378,7 +476,64 @@ async function confirm() {
   list-style: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 12px;
-  font-size: 13px;
+  gap: var(--gw-space-1) var(--gw-space-3);
+  font-size: var(--gw-font-size-xs);
+  color: var(--gw-text-3);
+}
+.rules__ok {
+  color: var(--gw-badge-success-fg);
+}
+
+/* Change role */
+.role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.role-opt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: var(--gw-control-height);
+  padding: var(--gw-space-3) 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-box);
+  background: var(--gw-surface);
+  cursor: pointer;
+}
+.role-opt--on {
+  border-color: var(--gw-primary);
+  background: var(--gw-selected-row);
+}
+.role-opt__radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--gw-primary);
+}
+.role-opt__name {
+  font-weight: 600;
+}
+.role-opt__code {
+  font-size: var(--gw-font-size-2xs);
+  color: var(--gw-text-2);
+}
+
+/* Enable / disable */
+.confirm-text {
+  margin: 0;
+  font-size: var(--gw-font-size);
+  color: var(--gw-text);
+}
+
+@media (max-width: 600px) {
+  .rules {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .toolbar__search {
+    flex: 1 1 100%;
+  }
 }
 </style>

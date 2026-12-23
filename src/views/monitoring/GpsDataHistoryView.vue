@@ -96,7 +96,7 @@ const QUICK_HOURS: Record<Exclude<Quick, "custom">, number> = {
 const PAGE_SIZE = 100;
 
 const { t } = useI18n();
-const { item: menuItem } = usePermission();
+const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 const heading = usePageHeading();
 
@@ -428,6 +428,7 @@ onMounted(async () => {
             />
           </label>
           <BaseButton
+            v-if="can('export')"
             size="xs"
             :disabled="!items.length"
             @click="exportExcel"

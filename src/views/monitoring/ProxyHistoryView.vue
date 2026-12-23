@@ -73,7 +73,7 @@ const QUICK_HOURS: Record<Exclude<Quick, "custom">, number> = {
 const PAGE_SIZE = 50;
 
 const { t } = useI18n();
-const { item: menuItem } = usePermission();
+const { can, item: menuItem } = usePermission();
 const { loading, error, run } = useLoader();
 const route = useRoute();
 const heading = usePageHeading();
@@ -449,6 +449,7 @@ watch(
         </span>
         <span v-else class="muted">{{ t("proxyHistory.notSearched") }}</span>
         <BaseButton
+          v-if="can('export')"
           size="xs"
           icon="mdi-microsoft-excel"
           :disabled="!allRows.length"
