@@ -25,6 +25,9 @@ const heading = usePageHeading();
 
 // ---- Users (GET /users: only roles below the caller) + roles the caller may assign (GET /roles) ----
 const users = ref<UserListItem[]>([]);
+// Every user on one page by default, as before the redesign; 10/25/50/100 can be picked
+const PAGE_SIZES = [10, 25, 50, 100, -1];
+const pageSize = ref(-1);
 const summary = ref<UserListSummary | undefined>();
 const roles = ref<RoleOption[]>([]);
 const loading = ref(false);
@@ -240,7 +243,9 @@ async function confirm() {
       <DataTable
         :headers="headers"
         :items="rows"
+        v-model:items-per-page="pageSize"
         item-value="user_id"
+        :page-sizes="PAGE_SIZES"
         :loading="loading"
         :no-data-text="t(search.trim() ? 'userAdmin.noMatch' : 'userAdmin.empty')"
         :row-class="(u) => (isActive(u) ? undefined : 'row--off')"

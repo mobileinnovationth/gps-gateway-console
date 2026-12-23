@@ -50,6 +50,7 @@ const th: typeof en = {
     filters: "ตัวกรอง",
     results: "ผลลัพธ์",
     pageInfo: "หน้า {page} · {size} รายการต่อหน้า · ทั้งหมด {total}",
+    allRows: "ทั้งหมด",
     perPage: "รายการต่อหน้า",
     exportExcel: "Export Excel",
   },
@@ -106,6 +107,10 @@ const th: typeof en = {
     "config-destination": "Destination",
     "config-destination-schedule": "DestinationSchedule",
     "account-change-password": "เปลี่ยนรหัสผ่าน",
+    sysmon_proxy: "Proxy System",
+    sysmon_app_status: "App Status",
+    sysmon_transaction_log: "Transaction Log",
+    sysmon_audit_log: "Audit Log",
   },
   col: {
     serialNo: "Serial No",
@@ -236,7 +241,8 @@ const th: typeof en = {
       digit: "มีตัวเลข (0-9)",
     },
     role: "Role",
-    roleHint: "จาก GET /roles · เฉพาะ role ที่ต่ำกว่าคุณ · เลือก 1 role (ส่งเป็น roles: [code])",
+    roleHint:
+      "จาก GET /roles · เฉพาะ role ที่ต่ำกว่าคุณ · เลือก 1 role (ส่งเป็น roles: [code])",
     noRoles: "ไม่มี role ที่คุณกำหนดให้ได้",
     reset: "ล้างฟอร์ม",
     submit: "สร้างผู้ใช้",
@@ -244,7 +250,8 @@ const th: typeof en = {
       usernameSpaces: "username ห้ามมีช่องว่าง",
       emailInvalid: "รูปแบบ email ไม่ถูกต้อง",
       maxLength: "ต้องไม่เกิน {n} ตัว",
-      policy: "password does not meet policy requirements",
+      policy:
+        "รหัสผ่านไม่ตรงตามเงื่อนไข · password does not meet policy requirements",
     },
     done: {
       title: "สร้างผู้ใช้แล้ว",
@@ -408,10 +415,12 @@ const th: typeof en = {
   },
   roles: {
     menu: "เมนู",
-    subtitle: "กำหนดสิทธิ์ต่อเมนูของแต่ละ role · เฉพาะ SUPER_ADMIN · GET / PUT /roles/:roleId/permissions",
+    subtitle:
+      "กำหนดสิทธิ์ต่อเมนูของแต่ละ role · เฉพาะ SUPER_ADMIN · GET / PUT /roles/:roleId/permissions",
     tabs: "Role",
     tabSub: "{code} · level {level}",
-    tabsNote: "แท็บจาก GET /roles · SUPER_ADMIN มีทุกสิทธิ์เสมอ แก้ไม่ได้ จึงไม่แสดง",
+    tabsNote:
+      "แท็บจาก GET /roles · SUPER_ADMIN มีทุกสิทธิ์เสมอ แก้ไม่ได้ จึงไม่แสดง",
     tableLabel: "ตารางสิทธิ์",
     wholeRow: "ทั้งแถว",
     all: "ทั้งหมด",
@@ -422,9 +431,11 @@ const th: typeof en = {
     dirty: "{n} การเปลี่ยนแปลงของ {role} ยังไม่บันทึก",
     cancel: "ยกเลิก",
     save: "บันทึกสิทธิ์",
-    saved: "บันทึกสิทธิ์ {role} (role_id {id}) แล้ว · {n} คู่ · มีผลกับเมนูทันที",
+    saved:
+      "บันทึกสิทธิ์ {role} (role_id {id}) แล้ว · {n} คู่ · มีผลกับเมนูทันที",
     saveFirst: "บันทึกหรือยกเลิกการเปลี่ยนแปลงของ {role} ก่อน",
-    readOnly: "ดูได้อย่างเดียว · ต้องมีสิทธิ์ Update ของเมนูนี้จึงจะแก้สิทธิ์ได้",
+    readOnly:
+      "ดูได้อย่างเดียว · ต้องมีสิทธิ์ Update ของเมนูนี้จึงจะแก้สิทธิ์ได้",
     noRoles: "ไม่มี role ที่จัดการได้",
   },
   assign: {
@@ -657,7 +668,8 @@ const th: typeof en = {
       "1 แถว = ปลายทาง (tmId) × Gen (FEL / FEP) · กล่องล่าสุด = mId ที่ส่งล่าสุดของกลุ่มนี้ · สถานะจาก alertStatus: OK / WAIT / ALERT · เรียง ALERT → WAIT → OK · เวลาเป็นของวันนี้ · กดข้อความตอบกลับเพื่อดูเต็ม",
   },
   txLog: {
-    subtitle: "log ทุกการเรียก API ปลายทาง (appId เช่น master_transmitter) · เก็บ 30 วัน · ใหม่สุดก่อน · ดูอย่างเดียว",
+    subtitle:
+      "log ทุกการเรียก API ปลายทาง (appId เช่น master_transmitter) · เก็บ 30 วัน · ใหม่สุดก่อน · ดูอย่างเดียว",
     quick: "ช่วงด่วน",
     minutes: "{n} นาที",
     hours: "{n} ชม.",
@@ -705,7 +717,8 @@ const th: typeof en = {
     custom: "กำหนดเอง",
     user: "ผู้ใช้",
     userPlaceholder: "username (ค้นบางส่วน)",
-    footnote: "ส่งไป API: ช่วงเวลา (ไม่เกิน {days} วัน) + ผู้ใช้ · POST /sysmon/audit-log",
+    footnote:
+      "ส่งไป API: ช่วงเวลา (ไม่เกิน {days} วัน) + ผู้ใช้ · POST /sysmon/audit-log",
     rangeTooLong: "ช่วงเวลาต้องไม่เกิน {days} วัน",
     showing: "แสดง",
     ofLoaded: "จาก {loaded} รายการที่โหลดมา",
@@ -760,7 +773,8 @@ const th: typeof en = {
     },
     group: {
       service: "SERVICE หลัก",
-      serviceNote: "รันค้างตลอด · Gen FEL / Gen FEP / Transmitter เป็น job ที่รันอยู่ใน master_gateway",
+      serviceNote:
+        "รันค้างตลอด · Gen FEL / Gen FEP / Transmitter เป็น job ที่รันอยู่ใน master_gateway",
       job: "งานตามรอบ",
       jobNote: "รันตามเวลา",
     },
@@ -771,7 +785,8 @@ const th: typeof en = {
     detail: "รายละเอียด",
     detailOf: "รายละเอียด {name}",
     noMatch: "ไม่พบแอปที่ตรงกับตัวกรอง",
-    footnote: "\"ไม่ทำงานมานาน\" ใช้เกณฑ์ {key} ของแต่ละแอป · ไม่ได้ตั้ง = แสดงเวลาเฉยๆ",
+    footnote:
+      '"ไม่ทำงานมานาน" ใช้เกณฑ์ {key} ของแต่ละแอป · ไม่ได้ตั้ง = แสดงเวลาเฉยๆ',
     sheet: {
       status: "สถานะ",
       lastRun: "ทำงานล่าสุด",
@@ -821,7 +836,8 @@ const th: typeof en = {
     view: "ดู",
     editTitle: "แก้ไข {title}",
     noMatch: "ไม่พบรายการที่ตรงกับ “{q}”",
-    footnote: "{api} · ดู + แก้เท่านั้น (เพิ่ม / ลบ ทำที่ DB) · ทุกการแก้บันทึก Audit Log module {module}",
+    footnote:
+      "{api} · ดู + แก้เท่านั้น (เพิ่ม / ลบ ทำที่ DB) · ทุกการแก้บันทึก Audit Log module {module}",
     changed: "จะเปลี่ยน: {fields}",
     nothing: "ยังไม่มีอะไรเปลี่ยน",
     saved: "บันทึก {title} แล้ว · เปลี่ยน {fields}",
@@ -843,8 +859,9 @@ const th: typeof en = {
       secret: "(ค่าลับ · เปลี่ยน)",
     },
     json: {
-      hint: "JSON · ค่า password / token / authorization แสดงเป็น \"***\" ส่ง \"***\" กลับไป = ใช้ค่าเดิม · key ที่มีในค่าเริ่มต้นลบไม่ได้ (แก้ค่า / เพิ่ม key ได้)",
-      warnInvalid: "JSON เดิมใน DB ไม่ถูกต้อง · ใส่ค่าใหม่ทั้งก้อน หรือกด \"คืนค่าเริ่มต้น\"",
+      hint: 'JSON · ค่า password / token / authorization แสดงเป็น "***" ส่ง "***" กลับไป = ใช้ค่าเดิม · key ที่มีในค่าเริ่มต้นลบไม่ได้ (แก้ค่า / เพิ่ม key ได้)',
+      warnInvalid:
+        'JSON เดิมใน DB ไม่ถูกต้อง · ใส่ค่าใหม่ทั้งก้อน หรือกด "คืนค่าเริ่มต้น"',
       infoDiff: "ต่างจากค่าเริ่มต้น: {list}",
       invalidText: "(invalid JSON)",
     },
@@ -860,7 +877,8 @@ const th: typeof en = {
     deletedOptions: { off: "ใช้งาน (deleted = 0)", on: "ปิด (deleted = 1)" },
   },
   cfgApp: {
-    subtitle: "แอปใน dbo.App · แก้ได้แค่ app_version, app_status และ app_config · มีค่าเริ่มต้น (app_config_default) ไว้คืนค่า · service อ่านค่าใหม่ทุก refreshsec",
+    subtitle:
+      "แอปใน dbo.App · แก้ได้แค่ app_version, app_status และ app_config · มีค่าเริ่มต้น (app_config_default) ไว้คืนค่า · service อ่านค่าใหม่ทุก refreshsec",
     api: "GET /config/apps · PATCH /config/apps/:appId · POST /config/apps/:appId/reset",
     searchPlaceholder: "ค้นหา app_id / ชื่อ",
     col: {
@@ -878,14 +896,17 @@ const th: typeof en = {
       versionHint: "ว่าง = NULL · ไม่เกิน 50 ตัวอักษร",
       status: "สถานะ (app_status)",
       statusHint: "ตัวเลือกจาก statusOptions ของ GET /config/apps",
-      statusWarn: "{status} = แอปหยุดทำงานจริงในรอบถัดไป (service อ่าน app_status เอง)",
+      statusWarn:
+        "{status} = แอปหยุดทำงานจริงในรอบถัดไป (service อ่าน app_status เอง)",
       statusWarnGateway: " · Gen FEL / FEP / Transmitter หยุดทั้งหมด",
       config: "app_config",
-      defaultConfig: "ค่าเริ่มต้น (app_config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
+      defaultConfig:
+        "ค่าเริ่มต้น (app_config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
     },
   },
   cfgCategory: {
-    subtitle: "ประเภทกล่อง (FEL / FEP) · แก้ได้แค่ deleted และ config · มีค่าเริ่มต้น (config_default) ไว้คืนค่า",
+    subtitle:
+      "ประเภทกล่อง (FEL / FEP) · แก้ได้แค่ deleted และ config · มีค่าเริ่มต้น (config_default) ไว้คืนค่า",
     api: "GET /config/categories · PATCH /config/categories/:categoryId · POST /config/categories/:categoryId/reset",
     searchPlaceholder: "ค้นหา categoryId / ชื่อ",
     title: "Category {id}",
@@ -900,15 +921,19 @@ const th: typeof en = {
       categoryId: "categoryId",
       categoryName: "ชื่อ (categoryName · แก้ไม่ได้)",
       deleted: "สถานะ (deleted)",
-      warnOff: "ปิด category {id} · ระบบที่อ่าน Category แบบ deleted = 0 จะไม่เห็น category นี้",
+      warnOff:
+        "ปิด category {id} · ระบบที่อ่าน Category แบบ deleted = 0 จะไม่เห็น category นี้",
       warnOn: "เปิด category {id} กลับมาใช้งาน",
       config: "config",
-      configHint: "JSON · ค่า password / token / authorization แสดงเป็น \"***\" ส่ง \"***\" กลับไป = ใช้ค่าเดิม · ไม่เกิน 1000 ตัวอักษร · key ที่มีในค่าเริ่มต้นลบไม่ได้",
-      defaultConfig: "ค่าเริ่มต้น (config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
+      configHint:
+        'JSON · ค่า password / token / authorization แสดงเป็น "***" ส่ง "***" กลับไป = ใช้ค่าเดิม · ไม่เกิน 1000 ตัวอักษร · key ที่มีในค่าเริ่มต้นลบไม่ได้',
+      defaultConfig:
+        "ค่าเริ่มต้น (config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
     },
   },
   cfgDest: {
-    subtitle: "เส้นส่งของแต่ละ proxy · แก้ได้แค่ config และ deleted (ฟิลด์อื่นแก้ทาง SQL) · ไม่แสดง headersJson (ความปลอดภัย) และ payloadTemplate",
+    subtitle:
+      "เส้นส่งของแต่ละ proxy · แก้ได้แค่ config และ deleted (ฟิลด์อื่นแก้ทาง SQL) · ไม่แสดง headersJson (ความปลอดภัย) และ payloadTemplate",
     api: "GET /config/destinations · PATCH /config/destinations/:tmId · POST /config/destinations/:tmId/reset (config เท่านั้น)",
     searchPlaceholder: "ค้นหา proxy / tmType / url",
     col: {
@@ -928,17 +953,22 @@ const th: typeof en = {
       createdAt: "สร้างเมื่อ (createdAt)",
       updatedAt: "แก้ล่าสุด (updatedAt)",
       deleted: "สถานะ (deleted)",
-      warnOff: "ปิดเส้นส่ง {name} · หยุดส่ง / register {count} กล่องที่ผูกอยู่ · DestinationSchedule ของ tmId นี้จะเป็น INACTIVE ด้วย",
-      warnOn: "เปิดเส้นส่งกลับ · DestinationSchedule ของ tmId นี้จะเป็น ACTIVE ด้วย (ส่งรอบแรกทันที)",
+      warnOff:
+        "ปิดเส้นส่ง {name} · หยุดส่ง / register {count} กล่องที่ผูกอยู่ · DestinationSchedule ของ tmId นี้จะเป็น INACTIVE ด้วย",
+      warnOn:
+        "เปิดเส้นส่งกลับ · DestinationSchedule ของ tmId นี้จะเป็น ACTIVE ด้วย (ส่งรอบแรกทันที)",
       config: "config",
-      configHint: "JSON · ไม่เกิน 500 · key ที่มีในค่าเริ่มต้นลบไม่ได้ · \"***\" = ใช้ค่าเดิม",
-      defaultConfig: "ค่าเริ่มต้นของ config (config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
+      configHint:
+        'JSON · ไม่เกิน 500 · key ที่มีในค่าเริ่มต้นลบไม่ได้ · "***" = ใช้ค่าเดิม',
+      defaultConfig:
+        "ค่าเริ่มต้นของ config (config_default · อ่านอย่างเดียว · แก้ทาง SQL)",
     },
     resetId: "tmId {id}",
     savedSchedule: " · DestinationSchedule → {status}",
   },
   cfgSchedule: {
-    subtitle: "รอบส่งต่อเส้นส่ง · แก้ได้แค่ IntervalSec และ Status · เส้นที่ Destination ปิดอยู่ตั้ง ACTIVE ไม่ได้",
+    subtitle:
+      "รอบส่งต่อเส้นส่ง · แก้ได้แค่ IntervalSec และ Status · เส้นที่ Destination ปิดอยู่ตั้ง ACTIVE ไม่ได้",
     api: "GET /config/destination-schedules · PATCH /config/destination-schedules/:tmId",
     searchPlaceholder: "ค้นหา proxy / tmType",
     sec: "{n} วิ",
@@ -963,9 +993,11 @@ const th: typeof en = {
       interval: "รอบส่ง (IntervalSec, วินาที)",
       intervalHint: "15 - 300 วินาที · transmitter ใช้ค่าใหม่ตั้งแต่รอบถัดไป",
       status: "สถานะ",
-      warnDestOff: "Destination ของ tmId {id} ปิดอยู่ · บันทึกไม่ได้ (400) ให้เปิดที่หน้า Destination แทน (schedule จะ ACTIVE ตาม)",
+      warnDestOff:
+        "Destination ของ tmId {id} ปิดอยู่ · บันทึกไม่ได้ (400) ให้เปิดที่หน้า Destination แทน (schedule จะ ACTIVE ตาม)",
       warnInactive: "INACTIVE = หยุดส่งปลายทางนี้ทั้งเส้น (ทุกกล่อง)",
-      errDestOff: "destination tmId {id} is deleted, enable it via PATCH /config/destinations/{id}",
+      errDestOff:
+        "destination tmId {id} is deleted, enable it via PATCH /config/destinations/{id}",
     },
   },
   monitoring: {
@@ -1005,7 +1037,7 @@ const th: typeof en = {
     },
     checkExists: {
       title: "กล่องนี้ใช้งานอยู่แล้ว",
-      text: "ใช้ Update แทน",
+      text: "mId {mId} · ใช้ Update แทน",
     },
     form: {
       title: "ข้อมูลรถ",
@@ -1169,7 +1201,7 @@ const th: typeof en = {
       reload: "โหลดใหม่",
       loading: "กำลังโหลด… (POST /device/transmission/monitoring)",
       loadError:
-        "โหลดสถานะสายอื่นไม่สำเร็จ ({error}) · ข้อมูลของสายนี้ด้านบนยังใช้ได้ · กด \"โหลดใหม่\"",
+        'โหลดสถานะสายอื่นไม่สำเร็จ ({error}) · ข้อมูลของสายนี้ด้านบนยังใช้ได้ · กด "โหลดใหม่"',
       neverTitle: "เปิดส่งสายนี้แล้ว แต่ยังไม่มีการส่ง",
       neverDevice:
         "ข้อมูลล่าสุดของกล่อง {at} ({ago}) · ถ้ากล่องมีข้อมูลแต่สายนี้ยังไม่ส่งนาน ให้ตรวจ DestinationSchedule ของ tmId นี้",
@@ -1214,8 +1246,9 @@ const th: typeof en = {
   },
   transmission: {
     subtitle:
-      "ดูกล่องทีละไม่เกิน 10 ตัว ว่าข้อมูลล่าสุดส่งไปถึงทุกปลายทางหรือยัง · ใช้ตอบลูกค้าว่า \"รถคันนี้ส่งข้อมูลไปที่ไหนแล้วบ้าง\"",
-    inputLabel: "serialNo (สูงสุด {max} ตัว · คั่นด้วยขึ้นบรรทัดใหม่ / คอมมา / เว้นวรรค)",
+      'ดูกล่องทีละไม่เกิน 10 ตัว ว่าข้อมูลล่าสุดส่งไปถึงทุกปลายทางหรือยัง · ใช้ตอบลูกค้าว่า "รถคันนี้ส่งข้อมูลไปที่ไหนแล้วบ้าง"',
+    inputLabel:
+      "serialNo (สูงสุด {max} ตัว · คั่นด้วยขึ้นบรรทัดใหม่ / คอมมา / เว้นวรรค)",
     placeholder: "วาง serialNo ที่นี่",
     remove: "เอาออก",
     over: "เกิน 10 ตัว ตัดออกก่อนค้นหา",
@@ -1227,7 +1260,8 @@ const th: typeof en = {
     foundSummary: "พบ {found} · ไม่พบ {notFound} · ตรวจเมื่อ {at}",
     recheck: "ตรวจใหม่",
     notFound: "ไม่พบในระบบ",
-    notFoundHint: "ไม่พบ serialNo นี้ในระบบ (found = false) · ตรวจตัวสะกด หรือเพิ่มกล่องที่",
+    notFoundHint:
+      "ไม่พบ serialNo นี้ในระบบ (found = false) · ตรวจตัวสะกด หรือเพิ่มกล่องที่",
     allSent: "ส่งครบ {n}/{total}",
     problems: "มีปัญหา {n}",
     info: {
@@ -1279,14 +1313,16 @@ const th: typeof en = {
     expires: "หมดอายุ {v}",
     page: "แสดงทั้งหมดในช่วงเวลา (ไม่เกิน {hours} ชม.) · แบ่งหน้าบนเว็บ {size} แถว",
     raw: "ข้อมูลดิบ (item)",
-    partial: "PARTIAL_SUCCESS · {source}: {message} · แท็บ {source} ยังเปิดได้แต่ไม่มีรายชื่อกล่อง",
+    partial:
+      "PARTIAL_SUCCESS · {source}: {message} · แท็บ {source} ยังเปิดได้แต่ไม่มีรายชื่อกล่อง",
     placeholderFel: "พิมพ์ serialNumber / ทะเบียน / deviceID",
     placeholderFep: "พิมพ์ serialNumber (FEP ไม่มีทะเบียนจาก provider)",
     noPlate: "(ไม่มีทะเบียน)",
     quick: "ช่วงด่วน",
     hours: "{n} ชม.",
     custom: "กำหนดเอง",
-    rangeTooLong: "ช่วงเวลาเกิน {hours} ชั่วโมง (PROVIDER_HISTORY_DATE_RANGE_TOO_LARGE) · ย่นช่วงก่อนค้นหา",
+    rangeTooLong:
+      "ช่วงเวลาเกิน {hours} ชั่วโมง (PROVIDER_HISTORY_DATE_RANGE_TOO_LARGE) · ย่นช่วงก่อนค้นหา",
     noData: "ไม่มีข้อมูลในช่วงเวลานี้",
     kmh: "{n} km/h",
     view: "ดู",
@@ -1305,7 +1341,7 @@ const th: typeof en = {
       delay: "ดีเลย์รับเข้า",
     },
     footnote:
-      "FEL: items = FELHistoryItem (มี event_code, ข้อมูลบัตรคนขับ track1/track2) · FEP: items = FEPHistoryItem (track3 · ClassNumberChar ดูใน \"ดู\") · ดีเลย์รับเข้า = receiveTime − recordTime",
+      'FEL: items = FELHistoryItem (มี event_code, ข้อมูลบัตรคนขับ track1/track2) · FEP: items = FEPHistoryItem (track3 · ClassNumberChar ดูใน "ดู") · ดีเลย์รับเข้า = receiveTime − recordTime',
   },
   proxyHistory: {
     subtitle:
@@ -1318,7 +1354,8 @@ const th: typeof en = {
     quick: "ช่วงด่วน",
     hours: "{n} ชม.",
     custom: "กำหนดเอง",
-    rangeTooLong: "ช่วงเวลาเกิน {hours} ชั่วโมง (PROXY_HISTORY_DATE_RANGE_TOO_LARGE) · ย่นช่วงก่อนค้นหา",
+    rangeTooLong:
+      "ช่วงเวลาเกิน {hours} ชั่วโมง (PROXY_HISTORY_DATE_RANGE_TOO_LARGE) · ย่นช่วงก่อนค้นหา",
     summary: "สรุป",
     noData: "ไม่มีการส่งในช่วงเวลานี้",
     view: "ดู",
@@ -1329,8 +1366,17 @@ const th: typeof en = {
       slowSub: "ใช้เวลาเกิน {n} วิ",
       notSentSub: "ยังไม่มี sentTime",
     },
-    state: { sent: "ส่งแล้ว", slow: "ส่งช้า", failed: "ส่งไม่สำเร็จ", notSent: "ยังไม่ส่ง" },
-    detail: { driver: "คนขับที่ส่ง (driverId)", locationJson: "ข้อมูลที่ส่ง (locationJson)", reply: "ตอบกลับ (sentMsgReply)" },
+    state: {
+      sent: "ส่งแล้ว",
+      slow: "ส่งช้า",
+      failed: "ส่งไม่สำเร็จ",
+      notSent: "ยังไม่ส่ง",
+    },
+    detail: {
+      driver: "คนขับที่ส่ง (driverId)",
+      locationJson: "ข้อมูลที่ส่ง (locationJson)",
+      reply: "ตอบกลับ (sentMsgReply)",
+    },
     showing: "แสดง {n} จาก {total} รายการ",
     notSearched: "เลือกกล่อง ปลายทาง และช่วงเวลา แล้วกดค้นหา",
     page: "หน้า {page} · {size} รายการต่อหน้า",

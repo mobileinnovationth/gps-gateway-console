@@ -8,6 +8,7 @@ export default {
     filters: "Filters",
     results: "Results",
     pageInfo: "Page {page} · {size} per page · {total} in all",
+    allRows: "All",
     perPage: "Rows per page",
     exportExcel: "Export Excel",
     refresh: "Refresh",
@@ -103,6 +104,10 @@ export default {
     "config-destination": "Destination",
     "config-destination-schedule": "Destination Schedule",
     "account-change-password": "Change Password",
+    "sysmon_proxy": "Proxy System",
+    "sysmon_app_status": "App Status",
+    "sysmon_transaction_log": "Transaction Log",
+    "sysmon_audit_log": "Audit Log",
   },
   // Table column titles, shared across pages
   col: {
@@ -1015,7 +1020,7 @@ export default {
     },
     checkExists: {
       title: "This device is already active",
-      text: "Use Update instead",
+      text: "mId {mId} · use Update instead",
     },
     form: {
       title: "Vehicle data",

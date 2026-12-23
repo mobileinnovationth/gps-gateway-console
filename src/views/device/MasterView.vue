@@ -66,7 +66,11 @@ const master = ref<DeviceMasterResponse>();
 // null while the destination count API is unavailable
 const destCounts = ref<Record<number, number> | null>(null);
 const filter = ref<Filter>("all");
-const serialQuery = ref("");
+// Quick search over every column, as before the redesign (v-data-table search)
+const query = ref("");
+// Rows per page: 10 by default, 10/25/50/100/All to pick (as Vuetify's footer did)
+const PAGE_SIZES = [10, 25, 50, 100, -1];
+const pageSize = ref(10);
 const { loading, error, run } = useLoader();
 const notify = useNotify();
 const { can, item: menuItem } = usePermission();
@@ -104,13 +108,16 @@ const filters = computed(() =>
 );
 
 const rows = computed(() => {
-  const q = serialQuery.value.trim().toLowerCase();
-  return allRows.value.filter(
-    (r) =>
-      matches(r, filter.value) &&
-      (!q || r.serialNo.toLowerCase().includes(q)),
-  );
+  const q = query.value.trim().toLowerCase();
+  return allRows.value.filter((r) => matches(r, filter.value) && (!q || searchText(r).includes(q)));
 });
+
+/** What the search looks in: every column shown, with the lines under them (mId, province) */
+const searchText = (r: Row) =>
+  [r.serialNo, r.mId, r.categoryId, r.plateNo, r.provinceName, r.GPSModelName, r.tmCount, r.status]
+    .filter((v) => v != null && v !== "")
+    .join(" ")
+    .toLowerCase();
 
 const dataHeaders = computed(() => [
   { title: t("col.serial"), key: "serialNo" },
@@ -556,6 +563,7 @@ onMounted(load);
       </i18n-t>
     </template>
     <template #actions>
+      <BaseButton icon="mdi-refresh" :loading="loading" @click="load">{{ t("common.refresh") }}</BaseButton>
       <BaseButton
         v-if="can('export')"
         icon="mdi-tray-arrow-down"
@@ -575,9 +583,8 @@ onMounted(load);
     <section class="master__list" :aria-label="t('master.listLabel')">
       <div class="master__toolbar">
         <SearchInput
-          v-model="serialQuery"
-          :label="t('master.searchSerial')"
-          mono
+          v-model="query"
+          :label="t('common.search')"
           class="master__search"
         />
         <SegmentedFilter v-model="filter" :options="filters" :label="t('col.status')" />
@@ -601,7 +608,9 @@ onMounted(load);
       <DataTable
         :headers="headers"
         :items="rows"
+        v-model:items-per-page="pageSize"
         item-value="mId"
+        :page-sizes="PAGE_SIZES"
         :loading="loading"
         :selected="selectedId"
       >
@@ -771,7 +780,10 @@ onMounted(load);
             </template>
             <template v-else>
               <div class="note__title">{{ t("master.checkExists.title") }}</div>
-              <div class="note__text">{{ t("master.checkExists.text") }}</div>
+              <div class="note__text">{{ t("master.checkExists.text", { mId: addCheck.row.mId }) }}</div>
+              <BaseButton v-if="can('update')" size="xs" class="note__action" @click="openUpdate(addCheck.row)">
+                {{ t("common.update") }}
+              </BaseButton>
             </template>
           </div>
         </div>
@@ -1132,6 +1144,10 @@ onMounted(load);
 .note__text {
   font-size: var(--gw-font-size-sm);
   color: var(--gw-text-2);
+}
+/* "Update" in the exists note: jumps to editing that box */
+.note__action {
+  margin-top: var(--gw-space-2);
 }
 
 .summary-box {

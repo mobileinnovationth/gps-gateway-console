@@ -40,7 +40,9 @@ import {
 type Row = DeviceLastStatusResponse;
 type StatusFilter = "ALL" | DeviceLastStatus | "MISMATCH";
 
-const PAGE_SIZE = 50;
+// Rows per page: 50 by default, 10/25/50/100/All to pick (as before the redesign)
+const PAGE_SIZES = [10, 25, 50, 100, -1];
+const pageSize = ref(50);
 const REFRESH_SEC = 60;
 // Used until the first response arrives
 const DEFAULT_ONLINE_MIN = 5;
@@ -433,7 +435,8 @@ async function exportExcel() {
         :headers="tableHeaders"
         :items="shown"
         item-value="serialNo"
-        :items-per-page="PAGE_SIZE"
+        v-model:items-per-page="pageSize"
+        :page-sizes="PAGE_SIZES"
         :selected="drawer ? selectedSerial : undefined"
         :loading="loading"
         :no-data-text="t('lastStatus.noData')"
@@ -442,7 +445,13 @@ async function exportExcel() {
         clickable
         @click:row="openDetail"
       >
-        <template #footer-info>{{ t("lastStatus.page", { page, size: PAGE_SIZE }) }}</template>
+        <template #footer-info>
+          {{
+            pageSize < 0
+              ? t("common.showingRows", { n: shown.length.toLocaleString() })
+              : t("lastStatus.page", { page, size: pageSize })
+          }}
+        </template>
         <template #item.serialNo="{ item }">
           <span class="font-mono mono-sm nowrap">{{ item.serialNo }}</span>
           <span class="cell-sub nowrap">{{ orDash(item.plateNo) }} {{ item.provinceName ?? "" }}</span>

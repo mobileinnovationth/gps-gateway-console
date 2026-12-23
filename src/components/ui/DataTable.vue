@@ -31,7 +31,7 @@ const props = withDefaults(
     minWidth?: number;
     /** Server paging: total rows on the server */
     itemsLength?: number;
-    /** Page sizes to offer; the size picker is hidden without it */
+    /** Page sizes to offer (-1 = all rows); the size picker is hidden without it */
     pageSizes?: number[];
     noDataText?: string;
     /** 12px grey headers (DeviceRegistration designs) instead of 13px */
@@ -60,7 +60,13 @@ const slots = useSlots();
 const { t } = useI18n();
 const server = computed(() => props.itemsLength !== undefined);
 const total = computed(() => props.itemsLength ?? props.items.length);
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / itemsPerPage.value)));
+// -1 = every row on one page
+const pageCount = computed(() =>
+  itemsPerPage.value < 0 ? 1 : Math.max(1, Math.ceil(total.value / itemsPerPage.value)),
+);
+const sizeOptions = computed(() =>
+  (props.pageSizes ?? []).map((n) => ({ title: n < 0 ? t("common.allRows") : String(n), value: n })),
+);
 // A shorter list (new filter / search) may not reach the current page any more
 watch(pageCount, (n) => {
   if (!server.value && page.value > n) page.value = n;
@@ -127,7 +133,7 @@ const onRowClick = (_e: Event, { item }: { item: T }) => {
             <v-select
               v-if="pageSizes"
               :model-value="itemsPerPage"
-              :items="pageSizes"
+              :items="sizeOptions"
               :aria-label="t('common.perPage')"
               density="compact"
               variant="outlined"
