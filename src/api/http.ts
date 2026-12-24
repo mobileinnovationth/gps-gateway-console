@@ -1,7 +1,8 @@
 import type { APIResponse, RefreshResponse } from './types'
 import { tokenStorage } from './token'
+import { i18n } from '@/i18n'
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
+export const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
 export class ApiError extends Error {
   constructor(
@@ -12,6 +13,12 @@ export class ApiError extends Error {
     super(message)
   }
 }
+
+/** ApiError code when the API can't be reached */
+export const API_UNAVAILABLE = 'API_UNAVAILABLE'
+/** Bad Gateway / Service Unavailable / Gateway Timeout from the proxy in front of the API */
+const GATEWAY_ERRORS = new Set([502, 503, 504])
+const apiUnavailable = () => new ApiError(i18n.global.t('common.apiUnavailable'), 0, API_UNAVAILABLE)
 
 let onUnauthorized: () => void = () => {}
 /** Called when the session can no longer be refreshed (e.g. redirect to login). */
@@ -67,10 +74,16 @@ export async function request<T>(path: string, opts: RequestOptions = {}, retrie
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   }
   // `npm run dev:mock`: answer from src/mock (dropped from normal builds)
-  const res =
-    import.meta.env.VITE_MOCK === 'true'
-      ? await (await import('@/mock')).mockFetch(path, init)
-      : await fetch(BASE_URL + path, init)
+  let res: Response
+  try {
+    res =
+      import.meta.env.VITE_MOCK === 'true'
+        ? await (await import('@/mock')).mockFetch(path, init)
+        : await fetch(BASE_URL + path, init)
+  } catch {
+    // No answer at all (network down, server unreachable)
+    throw apiUnavailable()
+  }
 
   if (res.status === 401 && !opts.public) {
     if (!retried && (await refreshToken())) return request<T>(path, opts, true)
@@ -87,6 +100,9 @@ export async function request<T>(path: string, opts: RequestOptions = {}, retrie
   }
 
   if (json?.code === 'PASSWORD_CHANGE_REQUIRED') onPasswordChangeRequired()
+
+  // The proxy in front answered for the API (it is down or not responding)
+  if (!json && GATEWAY_ERRORS.has(res.status)) throw apiUnavailable()
 
   if (!res.ok || json?.success === false) {
     throw new ApiError(json?.message || res.statusText || 'Request failed', res.status, json?.code)

@@ -36,7 +36,8 @@ export default defineConfig(({ mode }) => {
       port: 3000,
       proxy: env.VITE_API_PROXY_TARGET
         ? {
-            '/api': {
+            // '/api/' with the slash: a bare '/api' prefix would also catch app pages such as /api-something
+            '/api/': {
               target: env.VITE_API_PROXY_TARGET,
               changeOrigin: true,
               // The API rejects (403) any request carrying an Origin header it doesn't allow,

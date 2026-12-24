@@ -17,6 +17,13 @@ const router = createRouter({
       component: () => import('@/views/auth/LoginView.vue'),
       meta: { public: true, title: 'login.title' },
     },
+    // Opened only by typing the URL: not in any menu, no login needed (works while sign-in is broken)
+    {
+      path: '/health-api',
+      name: 'health-api',
+      component: () => import('@/views/ApiHealthView.vue'),
+      meta: { public: true, title: 'apiHealth.title' },
+    },
     {
       path: '/',
       component: DefaultLayout,

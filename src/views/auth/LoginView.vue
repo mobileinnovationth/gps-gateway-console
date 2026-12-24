@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import LocaleSwitch from '@/components/LocaleSwitch.vue'
+import { ApiError, API_UNAVAILABLE, systemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -21,15 +22,36 @@ const loading = ref(false)
 const error = ref('')
 const required = (v: string) => !!v || t('common.required')
 
+/** The API can't be reached: shown as a warning above the form */
+const apiDown = ref(false)
+const checking = ref(false)
+const isUnavailable = (err: unknown) => err instanceof ApiError && err.code === API_UNAVAILABLE
+
+/** Any answer from the API (even an error status) means it is up */
+async function checkApi() {
+  checking.value = true
+  try {
+    await systemApi.health()
+    apiDown.value = false
+  } catch (err) {
+    apiDown.value = isUnavailable(err)
+  } finally {
+    checking.value = false
+  }
+}
+onMounted(checkApi)
+
 async function submit(e: Promise<{ valid: boolean }>) {
   if (!(await e).valid) return
   loading.value = true
   error.value = ''
   try {
     await auth.login(username.value, password.value)
+    apiDown.value = false
     router.push((route.query.redirect as string) || '/dashboard')
   } catch (err) {
-    error.value = err instanceof Error ? err.message : t('login.failed')
+    apiDown.value = isUnavailable(err)
+    if (!apiDown.value) error.value = err instanceof Error ? err.message : t('login.failed')
   } finally {
     loading.value = false
   }
@@ -45,6 +67,12 @@ async function submit(e: Promise<{ valid: boolean }>) {
         <div class="text-h5 mt-2">GPS Gateway Console</div>
         <div class="text-medium-emphasis">{{ t('login.subtitle') }}</div>
       </div>
+      <v-alert v-if="apiDown" type="warning" variant="tonal" density="compact" icon="mdi-lan-disconnect" class="mb-4">
+        {{ t('common.apiUnavailable') }}
+        <template #append>
+          <v-btn variant="text" size="small" :loading="checking" @click="checkApi">{{ t('common.retry') }}</v-btn>
+        </template>
+      </v-alert>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <v-form @submit.prevent="submit">
         <v-text-field v-model="username" :label="t('login.username')" prepend-inner-icon="mdi-account" :rules="[required]" />

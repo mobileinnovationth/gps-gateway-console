@@ -2,6 +2,8 @@ import type en from "./en";
 
 const th: typeof en = {
   common: {
+    apiUnavailable: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง",
+    retry: "ลองใหม่",
     search: "ค้นหา",
     refresh: "รีเฟรช",
     // Auto refresh select + note in the header of the monitoring pages
@@ -326,6 +328,30 @@ const th: typeof en = {
     title: "ไม่มีสิทธิ์เข้าเมนูนี้",
     text: "บทบาทของคุณไม่มีสิทธิ์เปิดหน้านี้",
     back: "กลับไปแดชบอร์ด",
+  },
+  apiHealth: {
+    title: "API Health",
+    subtitle: "เช็ค GET {path} และแสดงข้อมูลของเว็บเวอร์ชันนี้",
+    up: "API ทำงานปกติ",
+    down: "API ไม่ตอบสนอง",
+    checking: "กำลังเช็ค…",
+    api: "API",
+    web: "เว็บ",
+    status: "สถานะ",
+    responseTime: "เวลาตอบกลับ",
+    checkedAt: "เช็คเมื่อ",
+    endpoint: "Endpoint",
+    error: "ข้อผิดพลาด",
+    version: "เวอร์ชัน",
+    buildTime: "เวลา build",
+    mode: "Mode",
+    baseUrl: "API base URL",
+    mock: "Mock API",
+    on: "เปิด",
+    off: "ปิด",
+    raw: "Response ดิบ",
+    autoRefresh: "รีเฟรชอัตโนมัติทุก {n} วินาที",
+    toLogin: "ไปหน้าเข้าสู่ระบบ",
   },
   notAvailable: {
     pageTitle: "ยังไม่พร้อมใช้งาน",
