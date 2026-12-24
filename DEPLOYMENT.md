@@ -38,9 +38,7 @@ whole deploy. pm2 is no longer used.
 
 ```bash
 cd /opt/internal-site/gateway
-git pull
-npm ci
-npm run build
+npm run deploy        # git pull --ff-only && npm ci && npm run build
 ```
 
 `npm run build` type-checks first and stops on a type error before touching `dist/`. The site is

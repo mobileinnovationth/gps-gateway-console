@@ -1,6 +1,6 @@
 {
   "name": "gps-gateway-console",
-  "version": "1.2.15",
+  "version": "1.2.16",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "dev:mock": "vite --mode mock",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "type-check": "vue-tsc --noEmit"
+    "type-check": "vue-tsc --noEmit",
+    "deploy": "git pull --ff-only && npm ci && npm run build"
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",
