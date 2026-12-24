@@ -346,6 +346,7 @@ const th: typeof en = {
     buildTime: "เวลา build",
     mode: "Mode",
     baseUrl: "API base URL",
+    proxyTargetHint: "ใช้แค่กับ proxy /api ของ dev server",
     mock: "Mock API",
     on: "เปิด",
     off: "ปิด",

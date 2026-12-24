@@ -342,6 +342,7 @@ export default {
     buildTime: "Build time",
     mode: "Mode",
     baseUrl: "API base URL",
+    proxyTargetHint: "Used only by the dev server's /api proxy",
     mock: "Mock API",
     on: "On",
     off: "Off",

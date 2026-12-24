@@ -18,6 +18,8 @@ const appVersion = __APP_VERSION__
 const buildTime = dayjs(__BUILD_TIME__).format('YYYY-MM-DD HH:mm:ss')
 const mock = import.meta.env.VITE_MOCK === 'true'
 const mode = import.meta.env.MODE
+/** From the .env file of this mode; only the dev server's /api proxy uses it */
+const proxyTarget = import.meta.env.VITE_API_PROXY_TARGET as string | undefined
 
 const state = ref<'checking' | 'up' | 'down'>('checking')
 const data = ref<Record<string, unknown> | null>(null)
@@ -144,6 +146,13 @@ const show = (v: unknown) => (v === null || v === undefined || v === '' ? '—' 
             <tr>
               <th>{{ t('apiHealth.baseUrl') }}</th>
               <td class="font-mono">{{ BASE_URL }}</td>
+            </tr>
+            <tr>
+              <th>
+                VITE_API_PROXY_TARGET
+                <div class="text-caption">{{ t('apiHealth.proxyTargetHint') }}</div>
+              </th>
+              <td class="font-mono">{{ proxyTarget || '—' }}</td>
             </tr>
             <tr>
               <th>{{ t('apiHealth.mock') }}</th>
