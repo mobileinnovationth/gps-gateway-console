@@ -442,7 +442,7 @@ export default {
   },
   roles: {
     menu: "Menu",
-    subtitle: "Permissions per menu for each role · SUPER_ADMIN only · GET / PUT /roles/:roleId/permissions",
+    subtitle: "Permissions per menu for each role · SUPER_ADMIN only · GET / POST /roles/:roleId/permissions",
     tabs: "Role",
     tabSub: "{code} · level {level}",
     tabsNote: "Tabs from GET /roles · SUPER_ADMIN always has every permission and cannot be edited, so it is not shown",

@@ -71,12 +71,12 @@ export interface AppStatusSummary {
   off: number;
 }
 
-/** GET /sysmon/app-status */
+/** GET /sysmon/apps/status */
 export interface AppStatusResponse {
   summary?: AppStatusSummary;
   apps: AppStatusItem[];
 }
 
 export const appStatusApi = {
-  list: () => getData<AppStatusResponse>("/sysmon/app-status"),
+  list: () => getData<AppStatusResponse>("/sysmon/apps/status"),
 };

@@ -446,7 +446,7 @@ const th: typeof en = {
   roles: {
     menu: "เมนู",
     subtitle:
-      "กำหนดสิทธิ์ต่อเมนูของแต่ละ role · เฉพาะ SUPER_ADMIN · GET / PUT /roles/:roleId/permissions",
+      "กำหนดสิทธิ์ต่อเมนูของแต่ละ role · เฉพาะ SUPER_ADMIN · GET / POST /roles/:roleId/permissions",
     tabs: "Role",
     tabSub: "{code} · level {level}",
     tabsNote:

@@ -11,12 +11,12 @@ export function passwordChecks(pw: string) {
   ] as const
 }
 
-/** Random 10-character password that meets the policy (one of each class + 7 more, shuffled). */
+/** Random 12-character password that meets the policy (one of each class + 9 more, shuffled). */
 export function generatePassword() {
   const sets = ['abcdefghijkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789']
   const all = sets.join('')
   const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n
-  const chars = [...sets.map((s) => s[rand(s.length)]), ...Array.from({ length: 7 }, () => all[rand(all.length)])]
+  const chars = [...sets.map((s) => s[rand(s.length)]), ...Array.from({ length: 9 }, () => all[rand(all.length)])]
   for (let i = chars.length - 1; i > 0; i--) {
     const j = rand(i + 1)
     ;[chars[i], chars[j]] = [chars[j], chars[i]]

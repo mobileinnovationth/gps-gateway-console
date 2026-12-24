@@ -82,4 +82,4 @@ function list() {
   return ok({ summary, apps });
 }
 
-export const routes: Route[] = [["GET", /^\/sysmon\/app-status$/, list]];
+export const routes: Route[] = [["GET", /^\/sysmon\/apps\/status$/, list]];

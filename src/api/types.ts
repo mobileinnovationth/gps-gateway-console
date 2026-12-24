@@ -134,7 +134,7 @@ export interface RolePermissionsResponse {
   menus: RoleMenuPermission[];
 }
 
-/** PUT /roles/:roleId/permissions: replaces the role's grants with these (menu, permission) pairs. */
+/** POST /roles/:roleId/permissions: replaces the role's grants with these (menu, permission) pairs. */
 export interface RolePermissionsUpdateRequest {
   permissions: { menuId: number; permissionId: number }[];
 }

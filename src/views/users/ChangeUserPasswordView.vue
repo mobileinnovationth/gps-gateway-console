@@ -172,7 +172,7 @@ const subtitle = computed(() => {
   const u = target.value;
   if (!u || mode.value === "status") return undefined;
   const who = [u.username, u.full_name].filter(Boolean).join(" · ");
-  if (mode.value === "reset") return `${who} · POST /users/change-password`;
+  if (mode.value === "reset") return `${who} · POST /users/${u.user_id}/password`;
   return `${who} · ${t("userAdmin.role.now", { role: u.roles?.[0] ?? "-" })} · PUT /users/${u.user_id}/roles`;
 });
 
@@ -194,7 +194,7 @@ async function confirm() {
   try {
     let message: string;
     if (mode.value === "reset") {
-      const res = await userApi.changePassword(u.username, password.value);
+      const res = await userApi.changePassword(u.user_id, password.value);
       message = res.message || t("userAdmin.reset.done", { username: u.username });
     } else if (mode.value === "role") {
       const res = await userApi.updateRoles(u.user_id, [role.value]);

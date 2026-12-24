@@ -847,7 +847,7 @@ const routes: [string, RegExp, Handler][] = [
     if (u) u.status = body.status;
     return msg("Status updated");
   }],
-  ["POST", /^\/users\/change-password$/, () => msg("Password changed")],
+  ["POST", /^\/users\/(\d+)\/password$/, () => msg("Password changed")],
   ["POST", /^\/users\/register$/, ({ body }) => {
     if (users.some((u) => u.username === body.username)) return fail(409, "Username already exists", "DUPLICATE");
     const role = body.roles?.[0] ?? "VIEWER";
@@ -870,7 +870,7 @@ const routes: [string, RegExp, Handler][] = [
     const data = rolePermissions(id);
     return data ? ok(data) : fail(404, "role not found", "ROLE_NOT_FOUND");
   }],
-  ["PUT", /^\/roles\/(\w+)\/permissions$/, ({ body }, [id]) => {
+  ["POST", /^\/roles\/(\w+)\/permissions$/, ({ body }, [id]) => {
     const data = rolePermissions(id);
     if (!data) return fail(404, "role not found", "ROLE_NOT_FOUND");
     const byId = new Map(data.menus.map((m) => [m.menu_id, m]));

@@ -40,9 +40,9 @@ npm run build
 | Provider | `GET /provider`, `POST /provider/device` |
 | Config › Category | `GET /category` |
 | Config › Destination | `GET /destination/selected` |
-| System Monitor › App Status | `GET /health` |
+| System Monitor › App Status | `GET /sysmon/apps/status` |
 | Change Password | `POST /auth/change-password` |
-| Change User Password | `POST /users/change-password` |
+| Change User Password | `POST /users/:userId/password` |
 
 No API yet: Dashboard, Provider (Wialon Lite), Assign Destination, Register, Proxy System, GPS Gateway System,
 Transaction Log, Config › App / Destination Schedule, and create/update/delete on Master.

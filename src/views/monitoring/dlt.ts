@@ -19,7 +19,7 @@ export function dltStatus(v: number | null | undefined): DltStatus {
 }
 
 /** pageSize options; the API allows up to 2000 */
-export const DLT_PAGE_SIZES = [50, 100, 200, 500];
+export const DLT_PAGE_SIZES = [50, 100, 500, 1000, 2000];
 export const DLT_MAX_PAGE_SIZE = 2000;
 
 /**

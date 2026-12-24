@@ -64,10 +64,11 @@ export const userApi = {
       method: "PATCH",
       body: { status },
     }),
-  changePassword: (username: string, newPassword: string) =>
-    request<T.MessageResponse>("/users/change-password", {
+  /** Reset another user's password (their sessions are revoked). */
+  changePassword: (userId: number, newPassword: string) =>
+    request<T.MessageResponse>(`/users/${userId}/password`, {
       method: "POST",
-      body: { username, newPassword },
+      body: { newPassword },
     }),
   /** Create a user; they must change the password on first login. */
   register: (body: T.UserRegisterRequest) =>
@@ -89,7 +90,7 @@ export const roleApi = {
   /** Replace the role's grants with the given (menu, permission) pairs. */
   updatePermissions: (roleId: number | string, body: T.RolePermissionsUpdateRequest) =>
     request<T.MessageResponse>(`/roles/${roleId}/permissions`, {
-      method: "PUT",
+      method: "POST",
       body,
     }),
 };
