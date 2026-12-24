@@ -47,6 +47,21 @@ There is no rollback copy: to go back, check out the previous commit and build a
 
 ## 4. Check
 
-- Reload the console in the browser and sign in.
-- The menu links open their pages (not `/menu/...` "not available" pages).
-- On a problem, check the browser's network tab for `/api` errors, then the web server's error log.
+Open `/health-api` on the console (for example `https://<console host>/health-api`). The page needs no
+login and is not in any menu: type the URL.
+
+- **Web → Version / Build time**: the new version from `package.json` and a build time of just now.
+  An old build time means the browser still has the previous build, or the build did not finish.
+- **Status**: "API is up", with the fields `GET /api/v1/health` answered (`APP_ENV`, `app`, ...) and
+  the response time.
+- "API is down" with HTTP 502 / 503 / 504 or no answer: the console is deployed but the API at
+  `localhost:9001` is not responding. Check the API service, not the console.
+- "API is down" with HTTP 200, 404 or 405: the web server answered `/api/...` itself instead of
+  forwarding it to the API (for example Nginx's "405 Not Allowed" on the login POST). Fix the web
+  server config so `/api/` is proxied to `http://localhost:9001`.
+
+Then sign in and open a few menu pages (they should not land on `/menu/...` "not available" pages).
+On a problem, check the browser's network tab for `/api` errors, then the web server's error log.
+
+The web server must answer every path that is not a file in `dist/` (such as `/health-api` or
+`/dashboard`) with `dist/index.html`; otherwise reloading those pages gives 404.

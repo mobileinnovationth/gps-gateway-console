@@ -18,7 +18,8 @@ export class ApiError extends Error {
 export const API_UNAVAILABLE = 'API_UNAVAILABLE'
 /** Bad Gateway / Service Unavailable / Gateway Timeout from the proxy in front of the API */
 const GATEWAY_ERRORS = new Set([502, 503, 504])
-const apiUnavailable = () => new ApiError(i18n.global.t('common.apiUnavailable'), 0, API_UNAVAILABLE)
+/** `status`: HTTP status the web server answered with (0 = no answer at all) */
+const apiUnavailable = (status = 0) => new ApiError(i18n.global.t('common.apiUnavailable'), status, API_UNAVAILABLE)
 
 let onUnauthorized: () => void = () => {}
 /** Called when the session can no longer be refreshed (e.g. redirect to login). */
@@ -101,8 +102,10 @@ export async function request<T>(path: string, opts: RequestOptions = {}, retrie
 
   if (json?.code === 'PASSWORD_CHANGE_REQUIRED') onPasswordChangeRequired()
 
-  // The proxy in front answered for the API (it is down or not responding)
-  if (!json && GATEWAY_ERRORS.has(res.status)) throw apiUnavailable()
+  // The API always answers JSON. A non-JSON body (an HTML error page, or index.html when the web
+  // server doesn't forward /api at all, e.g. Nginx's "405 Not Allowed" on POST) or an empty
+  // 502/503/504 came from the web server in front: the request never reached the API.
+  if (!json && (text.trim() !== '' || GATEWAY_ERRORS.has(res.status))) throw apiUnavailable(res.status)
 
   if (!res.ok || json?.success === false) {
     throw new ApiError(json?.message || res.statusText || 'Request failed', res.status, json?.code)
