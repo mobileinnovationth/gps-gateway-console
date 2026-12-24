@@ -28,8 +28,17 @@ Repository: `https://github.com/mobileinnovationth/gps-gateway-console.git`
 git remote set-url origin https://github.com/mobileinnovationth/gps-gateway-console.git
 ```
 
-The API runs on the same server at `http://localhost:9001`. The web server must forward `/api/` to
-it, so the browser never calls the API directly (the API has no CORS).
+The API runs at `http://116.68.145.228:80`, not on this server. The web server must forward `/api/`
+to it, so the browser never calls the API directly (the API has no CORS). For Nginx:
+
+```nginx
+location /api/ {
+    proxy_pass http://116.68.145.228:80;
+    proxy_set_header Origin "";   # the API answers 403 to an Origin it does not allow
+}
+```
+
+This hop is plain HTTP, so logins and tokens cross it unencrypted.
 
 ## 3. Deploy
 
@@ -69,11 +78,13 @@ login and is not in any menu: type the URL.
   An old build time means the browser still has the previous build, or the build did not finish.
 - **Status**: "API is up", with the fields `GET /api/v1/health` answered (`APP_ENV`, `app`, ...) and
   the response time.
-- "API is down" with HTTP 502 / 503 / 504 or no answer: the console is deployed but the API at
-  `localhost:9001` is not responding. Check the API service, not the console.
+- "API is down" with HTTP 502 / 503 / 504 or no answer: the console is deployed but the web server
+  got no good answer from the API at `http://116.68.145.228:80`. From the console server, run
+  `curl -i http://116.68.145.228:80/api/v1/health`: if it fails, check the API service and the
+  network or firewall between the two servers; if it works, check the web server's `/api/` proxy.
 - "API is down" with HTTP 200, 404 or 405: the web server answered `/api/...` itself instead of
   forwarding it to the API (for example Nginx's "405 Not Allowed" on the login POST). Fix the web
-  server config so `/api/` is proxied to `http://localhost:9001`.
+  server config so `/api/` is proxied to `http://116.68.145.228:80`.
 
 Then sign in and open a few menu pages (they should not land on `/menu/...` "not available" pages).
 On a problem, check the browser's network tab for `/api` errors, then the web server's error log.
