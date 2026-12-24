@@ -419,6 +419,7 @@ async function exportExcel() {
           </button>
           <BaseButton
             v-if="can('export')"
+            data-tour="export"
             size="xs"
             icon="mdi-microsoft-excel"
             :disabled="!shown.length"

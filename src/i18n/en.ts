@@ -1,3 +1,5 @@
+import tour from "./tour.en";
+
 export default {
   common: {
     apiUnavailable: "Cannot connect to the server. Please try again later.",
@@ -62,6 +64,7 @@ export default {
     menu: "Menu",
     toggleMenu: "Show / hide menu",
   },
+  tour,
   tabs: {
     reload: "Reload",
     close: "Close",

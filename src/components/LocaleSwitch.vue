@@ -8,7 +8,7 @@ const { locale, t } = useI18n()
 <template>
   <v-menu>
     <template #activator="{ props }">
-      <v-btn v-bind="props" v-tooltip="t('layout.language')" variant="text" prepend-icon="mdi-translate">
+      <v-btn v-bind="props" v-tooltip="t('layout.language')" variant="text" prepend-icon="mdi-translate" data-tour="language">
         {{ locale.toUpperCase() }}
       </v-btn>
     </template>

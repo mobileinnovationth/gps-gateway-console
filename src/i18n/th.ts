@@ -1,4 +1,5 @@
 import type en from "./en";
+import tour from "./tour.th";
 
 const th: typeof en = {
   common: {
@@ -65,6 +66,7 @@ const th: typeof en = {
     menu: "เมนู",
     toggleMenu: "แสดง / ซ่อนเมนู",
   },
+  tour,
   tabs: {
     reload: "โหลดใหม่",
     close: "ปิด",

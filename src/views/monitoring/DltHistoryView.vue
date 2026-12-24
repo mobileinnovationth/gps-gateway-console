@@ -494,6 +494,7 @@ watch(
         </div>
         <BaseButton
           v-if="can('export')"
+          data-tour="export"
           size="xs"
           :loading="exporting"
           :disabled="!rows.length"

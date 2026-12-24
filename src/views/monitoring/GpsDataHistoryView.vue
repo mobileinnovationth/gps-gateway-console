@@ -429,6 +429,7 @@ onMounted(async () => {
           </label>
           <BaseButton
             v-if="can('export')"
+            data-tour="export"
             size="xs"
             :disabled="!items.length"
             @click="exportExcel"

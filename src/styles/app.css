@@ -174,3 +174,38 @@ a:hover {
   background: var(--gw-overlay) !important;
   opacity: 1 !important;
 }
+
+/* Guided tour (driver.js popover) in the app's font and theme colors */
+.driver-popover.app-tour {
+  max-width: 320px;
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+}
+.driver-popover.app-tour :is(.driver-popover-title, .driver-popover-description, .driver-popover-progress-text, button) {
+  font-family: var(--gw-font-sans);
+}
+.driver-popover.app-tour :is(.driver-popover-progress-text, .driver-popover-close-btn) {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+.driver-popover.app-tour .driver-popover-footer button {
+  padding: 6px 12px;
+  border: 1px solid rgb(var(--v-theme-input-border));
+  border-radius: 8px;
+  background: transparent;
+  color: rgb(var(--v-theme-on-surface));
+  text-shadow: none;
+}
+.driver-popover.app-tour .driver-popover-footer .driver-popover-next-btn {
+  border-color: rgb(var(--v-theme-primary));
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+.driver-popover.app-tour .driver-popover-arrow-side-left { border-left-color: rgb(var(--v-theme-surface)); }
+.driver-popover.app-tour .driver-popover-arrow-side-right { border-right-color: rgb(var(--v-theme-surface)); }
+.driver-popover.app-tour .driver-popover-arrow-side-top { border-top-color: rgb(var(--v-theme-surface)); }
+.driver-popover.app-tour .driver-popover-arrow-side-bottom { border-bottom-color: rgb(var(--v-theme-surface)); }
+/* Height of the app bar with its page tabs, plus room for the highlight */
+html:has(body.driver-active) {
+  scroll-padding: 128px 0 16px;
+}

@@ -42,6 +42,7 @@ function closeAll() {
     color="primary"
     show-arrows
     class="page-tabs border-b"
+    data-tour="tabs"
   >
     <v-tab
       v-for="tab in tabs.tabs"

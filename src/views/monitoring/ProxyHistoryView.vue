@@ -450,6 +450,7 @@ watch(
         <span v-else class="muted">{{ t("proxyHistory.notSearched") }}</span>
         <BaseButton
           v-if="can('export')"
+          data-tour="export"
           size="xs"
           icon="mdi-microsoft-excel"
           :disabled="!allRows.length"

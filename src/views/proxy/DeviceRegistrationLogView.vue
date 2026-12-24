@@ -341,6 +341,7 @@ async function exportExcel() {
         <span v-else class="muted">{{ t("devRegLog.notSearchedShort") }}</span>
         <BaseButton
           v-if="can('export')"
+          data-tour="export"
           size="xs"
           icon="mdi-microsoft-excel"
           :disabled="!total"

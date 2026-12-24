@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useTheme } from 'vuetify'
 import KeepAliveView from '@/components/KeepAliveView.vue'
@@ -7,6 +7,7 @@ import LocaleSwitch from '@/components/LocaleSwitch.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { usePageHeading } from '@/composables/usePageHeading'
+import { useTour } from '@/composables/useTour'
 import type { MenuItem } from '@/config/menu'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -55,6 +56,18 @@ const itemTitle = (i: NavItem) => (te(`menu.${i.name}`) ? t(`menu.${i.name}`) : 
 const heading = usePageHeading()
 const page = computed(() => route.meta.menu as MenuItem | undefined)
 
+// Guided tour: opens once per browser when the menus are in, then from the help button
+const tour = useTour()
+watch(
+  () => menus.loaded,
+  async (loaded) => {
+    if (!loaded || auth.mustChangePassword) return
+    await nextTick()
+    tour.startOnce()
+  },
+  { immediate: true },
+)
+
 function toggleTheme() {
   theme.global.name.value = theme.global.current.value.dark ? 'light' : 'dark'
 }
@@ -69,7 +82,7 @@ async function logout() {
 
 <template>
   <!-- No browser right-click menu on the sidebar (no "open in new tab"); pages open as in-app tabs -->
-  <v-navigation-drawer v-model="drawer" :rail="rail" width="280" :aria-label="$t('layout.menu')" @contextmenu.prevent>
+  <v-navigation-drawer v-model="drawer" :rail="rail" width="280" :aria-label="$t('layout.menu')" data-tour="menu" @contextmenu.prevent>
     <v-list-item
       prepend-icon="mdi-map-marker-radius"
       title="GPS Gateway Console"
@@ -136,22 +149,32 @@ async function logout() {
   </v-navigation-drawer>
 
   <v-app-bar flat border="b">
-    <v-app-bar-nav-icon :aria-label="$t('layout.toggleMenu')" @click="drawer = !drawer" />
+    <v-app-bar-nav-icon :aria-label="$t('layout.toggleMenu')" data-tour="menu-toggle" @click="drawer = !drawer" />
     <v-btn
       v-tooltip="$t(rail ? 'layout.expandMenu' : 'layout.minimizeMenu')"
       :aria-label="$t(rail ? 'layout.expandMenu' : 'layout.minimizeMenu')"
       :icon="rail ? 'mdi-chevron-double-right' : 'mdi-chevron-double-left'"
       variant="text"
       class="d-none d-md-flex"
+      data-tour="expand"
       @click="rail = !rail"
     />
     <v-app-bar-title class="text-uppercase text-body-1">{{ currentGroup }}</v-app-bar-title>
     <v-spacer />
     <LocaleSwitch />
-    <v-btn v-tooltip="$t('layout.toggleTheme')" :aria-label="$t('layout.toggleTheme')" icon="mdi-theme-light-dark" variant="text" @click="toggleTheme" />
+    <v-btn v-tooltip="$t('layout.toggleTheme')" :aria-label="$t('layout.toggleTheme')" icon="mdi-theme-light-dark" variant="text" data-tour="theme" @click="toggleTheme" />
     <v-menu>
       <template #activator="{ props }">
-        <v-btn v-bind="props" variant="text" prepend-icon="mdi-account-circle">
+        <v-btn v-bind="props" v-tooltip="$t('tour.start')" :aria-label="$t('tour.start')" icon="mdi-help-circle-outline" variant="text" data-tour="help" />
+      </template>
+      <v-list density="compact">
+        <v-list-item v-if="tour.hasPageTour()" prepend-icon="mdi-file-question-outline" :title="$t('tour.thisPage')" @click="tour.startPage" />
+        <v-list-item prepend-icon="mdi-page-layout-header" :title="$t('tour.layout')" @click="tour.startLayout" />
+      </v-list>
+    </v-menu>
+    <v-menu>
+      <template #activator="{ props }">
+        <v-btn v-bind="props" variant="text" prepend-icon="mdi-account-circle" data-tour="account">
           {{ auth.user?.fullName || auth.user?.username }}
           <v-chip size="x-small" class="ml-2" color="primary">{{ auth.role }}</v-chip>
         </v-btn>

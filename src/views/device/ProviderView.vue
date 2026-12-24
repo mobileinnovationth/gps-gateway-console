@@ -287,6 +287,7 @@ onMounted(async () => {
           <v-btn
             variant="outlined"
             size="small"
+            data-tour="export"
             :disabled="!filtered.length"
             @click="exportExcel"
           >

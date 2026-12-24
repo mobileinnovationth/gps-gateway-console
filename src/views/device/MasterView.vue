@@ -566,6 +566,7 @@ onMounted(load);
       <BaseButton icon="mdi-refresh" :loading="loading" @click="load">{{ t("common.refresh") }}</BaseButton>
       <BaseButton
         v-if="can('export')"
+        data-tour="export"
         icon="mdi-tray-arrow-down"
         :disabled="!rows.length"
         :loading="exporting"
@@ -573,7 +574,7 @@ onMounted(load);
       >
         {{ t("common.export") }}
       </BaseButton>
-      <BaseButton v-if="can('add')" variant="primary" icon="mdi-plus" @click="openAdd">
+      <BaseButton v-if="can('add')" data-tour="add" variant="primary" icon="mdi-plus" @click="openAdd">
         {{ t("common.add") }}
       </BaseButton>
     </template>
