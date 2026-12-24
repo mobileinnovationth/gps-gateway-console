@@ -28,8 +28,8 @@ Repository: `https://github.com/mobileinnovationth/gps-gateway-console.git`
 git remote set-url origin https://github.com/mobileinnovationth/gps-gateway-console.git
 ```
 
-The API runs on the same server at `http://localhost:9001`. The console forwards `/api` to it, so
-the browser never calls the API directly (the API has no CORS).
+The API runs on the same server at `http://localhost:9001`. The web server must forward `/api/` to
+it, so the browser never calls the API directly (the API has no CORS).
 
 ## 3. Deploy
 
@@ -44,6 +44,21 @@ npm run deploy        # git pull --ff-only && npm ci && npm run build
 `npm run build` type-checks first and stops on a type error before touching `dist/`. The site is
 live from `dist/` while it rebuilds, so a failed build can leave it broken until the next good one.
 There is no rollback copy: to go back, check out the previous commit and build again.
+
+### Environment (`.env.production`)
+
+`npm run build` reads `.env.production`. Values are baked into `dist/` at build time: after
+changing one, build again.
+
+| Variable                | Used by          | Meaning                                                                 |
+| ----------------------- | ---------------- | ----------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`     | the built site   | Path the browser calls the API on (`/api/v1`, same host as the console) |
+| `VITE_API_PROXY_TARGET` | dev server only  | Where `npm run dev` forwards `/api/`. The built site ignores it         |
+
+`VITE_API_PROXY_TARGET` does not decide where the deployed console sends API calls: the web
+server's `/api/` proxy does. Changing it and rebuilding does not fix a deployed console that cannot
+reach the API. `/health-api` shows both values (Web section). Anyone can open that page, so do not
+put anything secret in these variables.
 
 ## 4. Check
 
