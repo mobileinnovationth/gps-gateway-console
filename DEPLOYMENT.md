@@ -24,9 +24,6 @@ cd /opt/internal-site/gateway
 
 Repository: `https://github.com/mobileinnovationth/gps-gateway-console.git`
 
-The repository moved from `mathuladaMobile/gps-gateway-console`. If `git remote -v` on the server
-still shows the old address, update it once:
-
 ```bash
 git remote set-url origin https://github.com/mobileinnovationth/gps-gateway-console.git
 ```
