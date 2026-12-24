@@ -21,7 +21,10 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd())
   return {
     plugins: [vue(), vuetify({ autoImport: true })],
-    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+    define: {
+      __APP_VERSION__: JSON.stringify(pkg.version),
+      __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    },
     optimizeDeps: { include: [...vuetifyComponents, 'vuetify/directives'] },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

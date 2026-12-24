@@ -201,6 +201,7 @@ export default {
     password: "Password",
     submit: "Login",
     failed: "Login failed",
+    updated: "Updated {time}",
   },
   password: {
     username: "Username",

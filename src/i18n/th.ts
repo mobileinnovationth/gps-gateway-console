@@ -203,6 +203,7 @@ const th: typeof en = {
     password: "รหัสผ่าน",
     submit: "เข้าสู่ระบบ",
     failed: "เข้าสู่ระบบไม่สำเร็จ",
+    updated: "อัปเดตล่าสุด {time}",
   },
   password: {
     username: "ชื่อผู้ใช้",

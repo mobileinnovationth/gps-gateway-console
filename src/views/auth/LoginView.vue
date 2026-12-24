@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import dayjs from 'dayjs'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,6 +10,9 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+const appVersion = __APP_VERSION__
+/** Build time in the viewer's local time zone */
+const buildTime = dayjs(__BUILD_TIME__).format('YYYY-MM-DD HH:mm')
 
 const username = ref('')
 const password = ref('')
@@ -55,6 +59,9 @@ async function submit(e: Promise<{ valid: boolean }>) {
         />
         <v-btn type="submit" color="primary" variant="flat" block size="large" :loading="loading">{{ t('login.submit') }}</v-btn>
       </v-form>
+      <div class="text-center text-caption text-medium-emphasis mt-4">
+        v{{ appVersion }} · {{ t('login.updated', { time: buildTime }) }}
+      </div>
     </v-card>
   </v-main>
 </template>
