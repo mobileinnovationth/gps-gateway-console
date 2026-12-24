@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
+    // Hide Rolldown's "[PLUGIN_TIMINGS]" notice: Vue and CSS plugins always dominate this short build
+    build: { rolldownOptions: { checks: { pluginTimings: false } } },
     // host: true = listen on every network interface, so phones on the same Wi-Fi can open it
     preview: { host: true, port: 3000 },
     server: {
